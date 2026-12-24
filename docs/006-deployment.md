@@ -253,6 +253,22 @@ This release targets DeepSeek Harness 0.3.x (`engines.dsh: >=0.3.0-rc.4 <0.5.0-0
 
 What changed in this package for 0.3: the model catalog is read through `modelController.catalog()` instead of `sessionController.modelCatalog()`, Session transcripts through `sessionQuery.readSession()` instead of `sessionController.inspect()`, subagent waits and drains use `waitForTreeWork`, `listDescendants`, and `drainDescendants`, and model selections are appended in the event-array form.
 
+### Isolated verification
+
+Before switching the live installation to DeepSeek Harness 0.3, verify the upgrade in a second instance. Create its profile with the Install steps above, using:
+
+- its own `DSH_HOME`, such as `~/.dsh-03`, with its own credentials, Sessions and storage;
+- a different profile name, such as `superagent-verify`, because `scripts/dsh-superagent` identifies instances by profile name alone and would otherwise see the test instance while managing the live one;
+- a `dsh-superagent.stateDir` under the new `DSH_HOME` and a `webserver.port` other than the live port, in the new profile's `cordis.patch.yml`.
+
+Copy the live profile's `cordis.patch.yml` into the test profile, changing `stateDir` and `port`, and copy the live installation's `.credentials.yaml` into the test `DSH_HOME` (or configure the test model provider separately). Do not copy the live state directory or database. Start the test instance directly with `DSH_HOME=<test home> dsh --profile <test profile> --no-open`; do not use `scripts/dsh-superagent`, whose status check cannot authenticate to the DSH 0.3 API. Open the signed launch URL DSH prints, then check:
+
+- `DSH_HOME=<test home> dsh --profile <test profile> --dump-config > /dev/null` prints no `skipping profile bundle "dsh-superagent"` line.
+- The Superagent panel loads, and `/orchestrator/api/models` returns the model catalog in that signed-in browser.
+- Send a message in the main Session (**Open main Session**) and confirm it runs a turn. Then have the test instance create one test Ticket on a test repository (see Try it) and confirm its worker Session is created and runs; **Open Session** opens it.
+
+The test instance still runs as your OS user with the same checkout and CLI configuration. After the live installation works on 0.3, stop the test instance and remove its `DSH_HOME` and state directory.
+
 ### Agent presets
 
 The worker and router presets move shell commands to the background after 5 seconds. A Session cannot load without its preset. Keep the `dsh-superagent-worker` and `dsh-superagent-router` rows in `cordis.patch.yml` while their Sessions are in use; otherwise resume fails with `agent-preset/not-found`.
