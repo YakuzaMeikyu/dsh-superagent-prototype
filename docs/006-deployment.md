@@ -20,7 +20,7 @@ Both presets run with `danger-full-access` as the operator's OS user and read me
 
 ## Prerequisites
 
-- Node.js 22.19+ or 24+, pnpm, git 2.32+, Python 3.8+ and tmux
+- Node.js 24.22.3+ or 26.13.1+ (the DeepSeek Harness 0.3 requirement), pnpm, git 2.32+, Python 3.8+ and tmux
 - GitHub CLI (`gh`) 2.48 or later. Source CLI fields must point to `gh` or `lark-cli` wrappers; the host relies on their subcommands and output formats.
 - A repository on github.com; GitHub Enterprise Server is not supported. To create a checkout per Ticket, keep a local clone from which the prepare command can add worktrees. Install `git-lfs` if that repository uses Git LFS.
 - A model provider configured for DeepSeek Harness. dsh-superagent uses the profile's default model unless the Eval or Execution settings name another.
@@ -73,7 +73,7 @@ Both presets run with `danger-full-access` as the operator's OS user and read me
 Run this block once, on a machine that has no `superagent` profile yet:
 
 ```sh
-npm install -g @deepseek-ai/dsh@0.2.1-rc.3
+npm install -g @deepseek-ai/dsh@0.3.0-rc.4
 git clone <this repository> dsh-superagent && cd dsh-superagent
 pnpm install && pnpm build
 dsh superagent --from-default-profile web --dump-config > /dev/null
@@ -240,6 +240,18 @@ From an allowed GitHub account, open an Issue or post a comment containing `@<ag
 A restart ends running Assignments and starts replacements with recovery notes. Team text and overridden prompt parts are retained; parts without overrides follow the new defaults. Review parts marked **Default updated** after upgrading.
 
 A database migrated by a newer version cannot be opened by an older one. Rollback therefore requires the pre-upgrade backup. After upgrading DeepSeek Harness itself, restart the running instance so the panel loads matching artifacts.
+
+### Upgrading DeepSeek Harness to 0.3
+
+This release targets DeepSeek Harness 0.3.x (`engines.dsh: >=0.3.0-rc.4 <0.5.0-0`), so DeepSeek Harness 0.2.x skips the bundle as incompatible. To move an existing 0.2.x installation:
+
+1. Install Node.js 24.22.3+ or 26.13.1+ and DeepSeek Harness 0.3.0-rc.4 or newer under it, with `pnpm` available to that Node. Update any service unit or launcher that pins the old Node and `dsh` paths.
+2. Wait until no Executor is in the middle of a turn, pause intake, and back up `<stateDir>/orchestrator.sqlite`, the profile directory (both `package.json` and `cordis.patch.yml`), and the Sessions you need to keep.
+3. In the profile, replace the old `dsh-superagent-prototype` package with this `dsh-superagent` package, update `dsh-context` to 0.99.1+ and `dsh-live-compact` to 1.3.0+, declare any local WeChat plugin as a `dependencies` link (`"dsh-superagent-wechat": "link:<path>"`) so an install does not prune it, and remove the retired `@deepseek-ai/dsh-experimental-agent-team-profile` entry from `dsh.profile.bundles`. Then run `dsh plugin --profile superagent install` with the new DeepSeek Harness.
+4. Run `scripts/dsh-superagent restart` and inspect its status. The first 0.3 start also removes retired bundles from the profile's `package.json` (Agent Teams is built into `dsh-base` and `dsh-web-app` now). The database schema and JSONL Session format version are unchanged, so existing data opens without migration.
+5. Keep the pre-upgrade backup for rollback: Sessions written under 0.3 can contain event types an older DeepSeek Harness refuses, and the profile manifest has been rewritten. Restore the old Node, DeepSeek Harness, plugin package, profile manifests, and database, and archive or restore Sessions written under 0.3.
+
+What changed in this package for 0.3: the model catalog is read through `modelController.catalog()` instead of `sessionController.modelCatalog()`, Session transcripts through `sessionQuery.readSession()` instead of `sessionController.inspect()`, subagent waits and drains use `waitForTreeWork`, `listDescendants`, and `drainDescendants`, and model selections are appended in the event-array form.
 
 ### Agent presets
 
