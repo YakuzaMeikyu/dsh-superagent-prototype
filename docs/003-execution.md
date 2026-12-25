@@ -105,6 +105,12 @@ Chat Channels receive one final notice about the pull-request outcome. GitHub al
 
 "Awaiting review" therefore means a `ready` Report with a pull request.
 
+### Archived Executor Sessions
+
+An hourly sweep archives the Executor Session of each Ticket that ended more than seven days ago in DeepSeek Harness's workspace registry. Archived Sessions are hidden from workspace surfaces and cannot take a model step until unarchived. A Session that is still active, already archived or unknown is skipped and tried again on a later sweep.
+
+When a person's message resumes an ended Ticket, or a retry or new notification starts work on an open Ticket, its Session is unarchived before the next message is delivered. The Session log and the Ticket remain in the Store.
+
 ### Follow-ups and context Threads
 
 The Executor decides human follow-ups on its Ticket's own Threads. It handles in-scope requests and hands back requests beyond its scope or for another Ticket. Once no Executor owns the message, it becomes a candidate for the main Session. The main Session may otherwise act on the follow-up only to stop work at the person's request.

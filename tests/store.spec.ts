@@ -15,6 +15,12 @@ let directory: string
 beforeEach(() => { directory = mkdtempSync(join(tmpdir(), 'orchestrator-store-')) })
 afterEach(() => { rmSync(directory, { recursive: true, force: true }) })
 
+it('opens the database in WAL mode without an fsync per commit', () => {
+  const store = new Store(join(directory, 'orchestrator.sqlite'))
+  expect(store.db.prepare('PRAGMA journal_mode').get()).toMatchObject({ journal_mode: 'wal' })
+  expect(store.db.prepare('PRAGMA synchronous').get()).toMatchObject({ synchronous: 1 })
+  store.close()
+})
 it('refuses databases newer than this build and rolls back failed atomic work', () => {
   const path = join(directory, 'orchestrator.sqlite')
   const store = new Store(path)

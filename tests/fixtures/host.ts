@@ -242,7 +242,10 @@ export async function startRuntime(seed?: (store: Store) => void) {
   const sessionQuery = { readSession: vi.fn(async (_id: string) => ({ events: [] as never[] })) }
   const services = { agents, llm: { resolveCallConfig: vi.fn(async (value: unknown) => value) }, sessionController: controller,
     modelController, sessionQuery,
-    sessionPersistence: persistence, workspaceRegistry: { create: async (cwd: string) => ({ id: cwd }) }, permissionPresets: { set: () => {} }, subprocess, webServer,
+    sessionPersistence: persistence,
+    workspaceRegistry: { create: async (cwd: string) => ({ id: cwd }), archivedSessionIds: [] as string[],
+      archiveSession: vi.fn(async () => {}), unarchiveSession: vi.fn(async () => {}) },
+    permissionPresets: { set: () => {} }, subprocess, webServer,
     jobs: jobs.service, subagents: subagents.service }
   const ctx = new Context()
   for (const [name, service] of Object.entries(services)) ctx.reflect.provide(name, service)

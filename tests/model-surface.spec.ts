@@ -131,7 +131,8 @@ async function start() {
   const ctx = new Context()
   const history = { read: async () => ({ events: [] }), [Symbol.asyncDispose]: async () => {} }
   const services = { agents, llm: { resolveCallConfig: async (value: unknown) => value },
-    workspaceRegistry: { create: async (cwd: string) => ({ id: cwd }) },
+    workspaceRegistry: { create: async (cwd: string) => ({ id: cwd }), archivedSessionIds: [] as string[],
+      archiveSession: vi.fn(async () => {}), unarchiveSession: vi.fn(async () => {}) },
     sessionController: { create, resolveAgent, selectModel: async () => {}, rename: async () => {} },
     modelController: { catalog: async () => ({ default: { provider: 'host', model: 'default' }, routableProviders: ['host'], groups: [], failures: [] }) },
     sessionQuery: { readSession: async () => ({ events: [] }) },

@@ -1,6 +1,7 @@
 /** DSH executor: manages one persistent worker session and workspace directory per ticket. */
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { mkdir, rmdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -24,6 +25,45 @@ const now = (): string => new Date().toISOString()
 export const workerSessionId = (ticketId: string): string => `worker-${ticketId}`
 /** Returns the ticket ID for a worker session ID (`worker-<ticketId>`), or undefined for non-worker sessions. */
 export const ticketOfSession = (sessionId: string): string | undefined => sessionId.startsWith('worker-') ? sessionId.slice('worker-'.length) : undefined
+/** The worker Session id of each ended Ticket whose end is at least `afterMs` before `now`. */
+export function endedWorkerSessions(tickets: readonly Ticket[], now: number, afterMs = SESSION_ARCHIVE_AFTER_MS): string[] {
+  return tickets.flatMap(ticket => {
+    if (!ticket.ended) return []
+    const ended = Date.parse(ticket.ended.at)
+    return Number.isFinite(ended) && now - ended >= afterMs ? [workerSessionId(ticket.id)] : []
+  })
+}
+/**
+ * Archives worker Sessions of ended Tickets older than the retention window through DSH's workspace registry, hiding them
+ * from workspace surfaces and blocking later steps until unarchived. Sessions that are already archived, still active or
+ * unknown are skipped; a later sweep tries the skipped ones again. Returns the Sessions archived by this sweep.
+ */
+export async function archiveEndedWorkerSessions(registry: Pick<WorkspaceRegistry, 'archivedSessionIds' | 'archiveSession'>,
+  tickets: readonly Ticket[], now: number, afterMs = SESSION_ARCHIVE_AFTER_MS): Promise<string[]> {
+  const archived = new Set<string>(registry.archivedSessionIds)
+  const done: string[] = []
+  for (const id of endedWorkerSessions(tickets, now, afterMs)) {
+    if (archived.has(id)) continue
+    try {
+      await registry.archiveSession(id as SessionId)
+      archived.add(id)
+      done.push(id)
+    } catch {
+      // The Session is active or unknown; it is retried on a later sweep.
+    }
+  }
+  return done
+}
+/** Unarchives `sessionId` when the workspace registry has it archived, so a resumed Ticket's worker can take a step. */
+export async function unarchiveSession(registry: Pick<WorkspaceRegistry, 'archivedSessionIds' | 'unarchiveSession'>, sessionId: string): Promise<boolean> {
+  if (!registry.archivedSessionIds.includes(sessionId as SessionId)) return false
+  await registry.unarchiveSession(sessionId as SessionId)
+  return true
+}
+/** How long an ended Ticket keeps its worker Session visible before the archive sweep hides it: seven days. */
+export const SESSION_ARCHIVE_AFTER_MS = 7 * 24 * 60 * 60 * 1000
+/** How often the archive sweep runs: one hour. */
+export const SESSION_ARCHIVE_SWEEP_MS = 60 * 60 * 1000
 /** Maximum runtime for a workspace prepare command. */
 const PREPARE_TIMEOUT_MS = 10 * 60_000
 /** Maximum transient retry attempts for a launch or worker turn, and the initial backoff before resuming a turn. */
@@ -509,6 +549,18 @@ export class DshExecutor implements Executor {
       if (this.retries(assignment.id, error)) { this.resumeAfter(ticket.id, assignment.id, error); return }
       void this.background(Promise.resolve().then(() => { this.failed(ticket.id, String(error)) }))
     }))
+    this.scheduleArchive()
+  }
+  /** Archives worker Sessions of ended Tickets that ended before the retention window; active or unknown Sessions are retried on a later sweep. */
+  async archiveEndedSessions(now = Date.now()): Promise<void> {
+    await archiveEndedWorkerSessions(this.host.context.workspaceRegistry, this.host.store.tickets.list(), now)
+  }
+  /** Schedules the periodic archive sweep, each sweep after the previous one finishes. */
+  private scheduleArchive(): void {
+    this.after(SESSION_ARCHIVE_SWEEP_MS, () => {
+      if (this.host.closing()) return
+      void this.background(this.archiveEndedSessions()).finally(() => { if (!this.host.closing()) this.scheduleArchive() })
+    })
   }
   /** Unsubscribes from host agent events and clears any pending transient-retry timers. */
   dispose(): void {
