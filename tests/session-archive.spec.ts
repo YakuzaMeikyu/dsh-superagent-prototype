@@ -24,10 +24,11 @@ const registry = (archived: string[] = [], fail: string[] = []) => {
 }
 
 describe('session archival', () => {
-  it('selects only worker Sessions of ended Tickets older than the retention window', () => {
-    const old = new Date(NOW - SESSION_ARCHIVE_AFTER_MS - DAY).toISOString()
-    const boundary = new Date(NOW - SESSION_ARCHIVE_AFTER_MS).toISOString()
-    const recent = new Date(NOW - DAY).toISOString()
+  it('selects only worker Sessions of ended Tickets at least one day old', () => {
+    expect(SESSION_ARCHIVE_AFTER_MS).toBe(DAY)
+    const old = new Date(NOW - DAY - 1).toISOString()
+    const boundary = new Date(NOW - DAY).toISOString()
+    const recent = new Date(NOW - DAY + 1).toISOString()
     expect(endedWorkerSessions([ticket('open'), ticket('recent', recent), ticket('old', old), ticket('boundary', boundary), ticket('bad', 'not a date')], NOW))
       .toEqual([workerSessionId('old'), workerSessionId('boundary')])
   })
