@@ -240,10 +240,11 @@ export class Engine {
   /**
    * Handles an assignment that was running when the host stopped: restarts it with a recovery note unless its latest report is
    * `waiting`, `ready`, `blocked`, or `failed` and no Input reached its worker after that report, in which case it keeps its
-   * Session and state and gets the Inputs that wait for it.
+   * Session and state and gets the Inputs that wait for it. With `force`, a settled assignment restarts with a recovery note
+   * too, such as when the control process adopts a Session that ran under `role: all`.
    */
-  assignmentInterrupted(ticketId: string, assignmentId: string): void {
-    this.repo.atomic(() => { this.assignments.interrupted(ticketId, assignmentId) })
+  assignmentInterrupted(ticketId: string, assignmentId: string, force = false): void {
+    this.repo.atomic(() => { this.assignments.interrupted(ticketId, assignmentId, force) })
   }
 
   // Settings

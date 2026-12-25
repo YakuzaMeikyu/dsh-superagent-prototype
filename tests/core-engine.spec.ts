@@ -730,6 +730,20 @@ describe('interrupted assignments', () => {
     h.engine.assignmentInterrupted(other, running.id)
     expect(h.repo.tickets.get(other)!.assignments.map(item => item.state)).toEqual(['ended', 'pending'])
   })
+  it('restarts a settled Assignment when forced, such as when the control process adopts a Ticket from role all', () => {
+    const h = harness()
+    const ticketId = accepted(h).ticketId!
+    h.engine.report(ticketId, { state: 'waiting', summary: 'done for now' })
+    const running = runningAssignment(h.repo.tickets.get(ticketId)!)!
+    vi.mocked(h.executor.start).mockClear(); vi.mocked(h.executor.deliver).mockClear()
+    h.engine.assignmentInterrupted(ticketId, running.id, true)
+    const ticket = h.repo.tickets.get(ticketId)!
+    expect(ticket.assignments).toEqual([expect.objectContaining({ id: running.id, state: 'ended', endedReason: 'hostRestarted' }),
+      expect.objectContaining({ state: 'pending' })])
+    expect(ticket.inputs).toEqual([expect.objectContaining({ kind: 'text', text: expect.stringContaining('The host restarted') })])
+    expect(h.executor.start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: ticketId }), ticket.assignments[1])
+    expect(h.executor.deliver).not.toHaveBeenCalled()
+  })
 })
 describe('pause', () => {
   it('lets no Eval expire while processing is paused, and moves its deadline on by the pause\'s length', () => {

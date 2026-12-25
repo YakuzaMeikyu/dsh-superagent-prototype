@@ -109,6 +109,7 @@ To run Executor Sessions in separate DeepSeek Harness processes, give the contro
 - Source watchers and the WeChat plugin inject the `orchestrator` service, which only the control process provides; workers therefore stay out of polling and chat polling even if their profile lists those entries. Workers register the GitHub and Feishu Source kinds themselves for Ticket environment and context.
 - Keep the `stateDir` on a local filesystem both processes see. Ticket directories under it are shared, while each Ticket's worker Session lives in its owner worker's `DSH_HOME`; opening a worker's Session in the workspace UI means opening that worker's DeepSeek Harness.
 - A restart of a worker interrupts its running Assignments; they restart with a recovery note when it comes back (or the control recovers them after its heartbeat has been stale for five minutes). Restart workers one at a time to keep other workers serving.
+- When the control starts as `role: control` on a `stateDir` whose Tickets ran under `role: all`, its unowned running Assignments restart on a worker with a recovery note, and unowned pending Assignments are queued again. Tickets owned by a live worker keep their Session.
 
 Each worker enforces `settings.executor.maxWorkers` itself, so a pool of N workers can run up to N times the limit at once. The panel's load counts running Tickets across the pool against that limit.
 
