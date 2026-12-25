@@ -90,15 +90,17 @@ export class MasterAssessor implements Assessor {
   /** Per-evaluation read caches and thread contexts, keyed by `evalId`. */
   private readonly evals = new Map<string, EvalReads>()
   private readonly controller = new AbortController()
-  /** Registers the handler that relays each Eval's candidate card, which a link lookup may delay for seconds. */
-  constructor(private readonly host: AssessorHost) {
+  /** Registers the handler that relays each Eval's candidate card, which a link lookup may delay for seconds; a worker process skips it. */
+  constructor(private readonly host: AssessorHost, registerHandlers = true) {
     // Start the evaluation deadline only after the main Session receives the candidate card, so a busy Session does not consume evaluation time.
-    host.effects.handle('assessment', async ({ triggerId }, evalId) => {
-      const candidate = this.host.engine.candidate(triggerId)
-      if (candidate?.evalId !== evalId) return
-      await this.host.deliver(`candidate:${evalId}`, JSON.stringify({ kind: 'candidate', ...await this.host.candidateCard(candidate) }))
-      this.host.engine.candidateDelivered(evalId)
-    }, { limit: () => host.paused() ? 0 : 4 })
+    if (registerHandlers) {
+      host.effects.handle('assessment', async ({ triggerId }, evalId) => {
+        const candidate = this.host.engine.candidate(triggerId)
+        if (candidate?.evalId !== evalId) return
+        await this.host.deliver(`candidate:${evalId}`, JSON.stringify({ kind: 'candidate', ...await this.host.candidateCard(candidate) }))
+        this.host.engine.candidateDelivered(evalId)
+      }, { limit: () => host.paused() ? 0 : 4 })
+    }
   }
   /** Enqueues an `assessment` effect to deliver `candidate`'s card to the main Session. */
   request(candidate: Candidate): void { this.host.effects.enqueue('assessment', candidate.evalId, { triggerId: candidate.triggers[0]!.id }) }

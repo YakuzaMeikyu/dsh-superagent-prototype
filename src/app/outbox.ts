@@ -20,8 +20,9 @@ export interface OutboxHost {
  * Messages wait while processing is paused or their source is unavailable, and settle as dropped when the target conversation is ignored or gone.
  */
 export class Outbox implements OutboxPort {
-  constructor(private readonly host: OutboxHost) {
-    host.effects.handle('reply', (_payload, id) => this.deliver(id), { limit: () => host.paused() ? 0 : 1, retry: [5000, 300_000] })
+  /** Registers the `reply` effect handler that sends messages, unless `registerHandlers` is false for a worker process that only queues them. */
+  constructor(private readonly host: OutboxHost, registerHandlers = true) {
+    if (registerHandlers) host.effects.handle('reply', (_payload, id) => this.deliver(id), { limit: () => host.paused() ? 0 : 1, retry: [5000, 300_000] })
   }
   /** Record a message receipt and enqueue its delivery effect atomically; duplicate message IDs are ignored. */
   send(message: OutboundMessage): void {
