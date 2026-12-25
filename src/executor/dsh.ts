@@ -621,7 +621,17 @@ export class DshExecutor implements Executor {
    */
   resume(): void {
     const role = this.host.machine.role
-    if (role === 'control') return
+    if (role === 'control') {
+      // Adopt Tickets whose Session ran in a control process before a switch to role control: their running Assignments
+      // restart on a worker with a recovery note, and pending ones are queued again; owned Tickets belong to live workers.
+      for (const ticket of this.host.store.tickets.open().sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+        if (ownerOf(this.host.store, ticket.id)) continue
+        const running = runningAssignment(ticket), latest = latestAssignment(ticket)
+        if (running) this.host.engine.assignmentInterrupted(ticket.id, running.id, true)
+        else if (latest?.state === 'pending' && !waitsForPerson(ticket)) this.start(ticket, latest)
+      }
+      return
+    }
     // A worker process only recovers its own tickets; other workers keep theirs across this process's restart.
     const owned = role === 'worker' ? new Set(ownedTickets(this.host.store, this.host.machine.workerId).map(item => item.ticketId)) : undefined
     // Launch pending tickets oldest first (in acceptance order).
