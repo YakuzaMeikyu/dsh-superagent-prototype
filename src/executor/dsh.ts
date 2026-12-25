@@ -61,8 +61,8 @@ export async function unarchiveSession(registry: Pick<WorkspaceRegistry, 'archiv
   await registry.unarchiveSession(sessionId as SessionId)
   return true
 }
-/** How long an ended Ticket keeps its worker Session visible before the archive sweep hides it: seven days. */
-export const SESSION_ARCHIVE_AFTER_MS = 7 * 24 * 60 * 60 * 1000
+/** How long an ended Ticket keeps its worker Session visible before the archive sweep hides it: one day. */
+export const SESSION_ARCHIVE_AFTER_MS = 24 * 60 * 60 * 1000
 /** How often the archive sweep runs: one hour. */
 export const SESSION_ARCHIVE_SWEEP_MS = 60 * 60 * 1000
 /** Maximum runtime for a workspace prepare command. */

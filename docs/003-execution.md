@@ -115,7 +115,7 @@ Chat Channels receive one final notice about the pull-request outcome. GitHub al
 
 ### Archived Executor Sessions
 
-An hourly sweep archives the Executor Session of each Ticket that ended more than seven days ago in DeepSeek Harness's workspace registry. Archived Sessions are hidden from workspace surfaces and cannot take a model step until unarchived. A Session that is still active, already archived or unknown is skipped and tried again on a later sweep.
+An hourly sweep archives the Executor Session of each Ticket that ended more than one day ago in DeepSeek Harness's workspace registry. Archived Sessions are hidden from workspace surfaces and cannot take a model step until unarchived. A Session that is still active, already archived or unknown is skipped and tried again on a later sweep.
 
 When a person's message resumes an ended Ticket, or a retry or new notification starts work on an open Ticket, its Session is unarchived before the next message is delivered. The Session log and the Ticket remain in the Store.
 

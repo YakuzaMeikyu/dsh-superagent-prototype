@@ -204,7 +204,7 @@ That context supplies deployment and commands, setup readiness (`ready`, `config
 
 `WorkerSlots` reserves capacity before a launch or a delivery that wakes an idle worker. A human message can use one slot beyond `maxWorkers`, and wakes have priority over launches. `activeCount` supplies panel load.
 
-An hourly sweep archives the worker Session of each Ticket that ended more than seven days ago through DeepSeek Harness's workspace registry. A Session that is still active, already archived or unknown is skipped and tried on a later sweep. Before `Sessions` ensures or prompts a Session, it unarchives it first, so a Ticket resumed by a later message continues in the same Session.
+An hourly sweep archives the worker Session of each Ticket that ended more than one day ago through DeepSeek Harness's workspace registry. A Session that is still active, already archived or unknown is skipped and tried on a later sweep. Before `Sessions` ensures or prompts a Session, it unarchives it first, so a Ticket resumed by a later message continues in the same Session.
 
 Transient provider and network failures get three retries. Launches use effect backoff; failed turns receive continuation messages after 15, 30 and 60 seconds. `inputMessage` renders each Input from current Ticket state, and `mandateInstructions` adds the matched-rule limits for inferred work.
 
