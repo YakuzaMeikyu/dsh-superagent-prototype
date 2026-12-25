@@ -75,6 +75,9 @@ async function receive(trigger: Trigger, target = runtime) {
   return result
 }
 let services: Record<string, unknown>
+type Registry = { create: (cwd: string) => Promise<{ id: string }>; archivedSessionIds: string[]
+  archiveSession: ReturnType<typeof vi.fn>; unarchiveSession: ReturnType<typeof vi.fn> }
+let workspace: Registry
 /** DSH's job registry the Runtime's Executor reads its workers' shell jobs from. */
 let jobs: ReturnType<typeof jobRegistry>
 /** What worker commands of the startup checks print, by argv; an Error makes the command fail with its message. */
@@ -206,7 +209,11 @@ beforeEach(async () => {
   services = { agents, llm: { resolveCallConfig: vi.fn(async value => value) }, sessionController: controller,
     modelController: { catalog: vi.fn(async () => ({ default: { provider: 'host', model: 'default' }, routableProviders: ['host'], groups: [], failures: [] })) },
     sessionQuery: { readSession: vi.fn(async () => ({ events: [] })) },
-    sessionPersistence: { flush: vi.fn(async () => {}), open: vi.fn(async () => ({ read: async () => ({ events: [] }), [Symbol.asyncDispose]: async () => {} })) }, workspaceRegistry: { create: async (cwd: string) => ({ id: cwd }) }, permissionPresets: { set: () => {} }, subprocess, webServer: { host: '127.0.0.1', port: 3082, register: (route: { handler: HttpHandler }) => { http = route.handler; return () => {} } }, jobs: jobs.service }
+    sessionPersistence: { flush: vi.fn(async () => {}), open: vi.fn(async () => ({ read: async () => ({ events: [] }), [Symbol.asyncDispose]: async () => {} })) },
+    workspaceRegistry: workspace = { create: async (cwd: string) => ({ id: cwd }), archivedSessionIds: [],
+      archiveSession: vi.fn(async (id: string) => { if (!workspace.archivedSessionIds.includes(id)) workspace.archivedSessionIds.push(id) }),
+      unarchiveSession: vi.fn(async (id: string) => { const at = workspace.archivedSessionIds.indexOf(id); if (at >= 0) workspace.archivedSessionIds.splice(at, 1) }) },
+    permissionPresets: { set: () => {} }, subprocess, webServer: { host: '127.0.0.1', port: 3082, register: (route: { handler: HttpHandler }) => { http = route.handler; return () => {} } }, jobs: jobs.service }
   for (const [name, service] of Object.entries(services)) ctx.reflect.provide(name, service)
   for (const cli of [AGENT(), OTHER(), BOT()]) writeFileSync(cli, '#!/bin/sh\n', { mode: 0o755 })
   const store = new Store(join(directory, 'orchestrator.sqlite')); seed(store); store.close()
@@ -241,6 +248,25 @@ it('relays an explicit member mention as a candidate and creates the ticket, ack
     thread: `feishu:${CHAT}:om_1`, text: trigger.text }) })
   expect(first.trigger).not.toHaveProperty('read')
   expect(await route({ kind: 'accept', trigger_id: trigger.id, title: 'again', worktree_name: worktreeName, acknowledgement: 'x' })).toMatchObject({ ticket: { ticket_id: ticket.id } })
+})
+
+it('unarchives an archived worker Session before a resumed Ticket delivers to it', async () => {
+  const { sessionId } = await acceptedTicket()
+  workspace.archivedSessionIds.push(sessionId)
+  deliveries.mockClear()
+  await runtime.sessions.prompt(sessionId, 'resume:unarchive', '继续处理', 'steer')
+  expect(workspace.unarchiveSession).toHaveBeenCalledWith(sessionId)
+  expect(workspace.archivedSessionIds).not.toContain(sessionId)
+  expect(relays(sessionId).at(-1)).toMatchObject({ text: '继续处理' })
+})
+
+it('archives the worker Session of a Ticket that ended before the retention window', async () => {
+  const { ticket, sessionId } = await acceptedTicket()
+  const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString()
+  runtime.store.tickets.save({ ...ticket, ended: { at: old, by: 'human', outcome: 'completed' } })
+  await runtime.executor.archiveEndedSessions(Date.now())
+  expect(workspace.archiveSession).toHaveBeenCalledWith(sessionId)
+  expect(workspace.archivedSessionIds).toContain(sessionId)
 })
 
 it('fans a person\'s later thread message out to the live worker as context and tells the orchestrator, without an Eval', async () => {

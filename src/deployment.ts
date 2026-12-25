@@ -11,9 +11,15 @@ import { SetupError } from './setup.ts'
 
 const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
 const absolute = (description: string) => s.string().pattern(/^\//).description(`${description} Absolute path.`)
+/** How this process participates in a worker pool: all in one process, the control plane with the main Session and Sources, or one DSH worker process running Executor Sessions. */
+export type Role = 'all' | 'control' | 'worker'
 /** Plugin configuration of the dsh-superagent entry. Volatile fields apply without a restart because dsh-superagent reads them on each use; changing `stateDir` remounts the plugin. */
 export const Config = s.object({
   stateDir: absolute('Directory for the database, locks, worker shims, the agent\'s git configuration and, by default, the ticket directories.').required(),
+  role: s.string().pattern(/^(all|control|worker)$/).default('all')
+    .description('all runs control and Executor Sessions in one process; control runs the main Session, Sources and notifications; worker runs Executor Sessions for a shared state directory and needs a stable workerId.'),
+  workerId: s.string().pattern(/^[A-Za-z0-9._-]{0,64}$/).default('')
+    .description('Stable identity of this worker process, required with role worker; keep it the same across restarts so the worker keeps its Sessions.'),
   promptMaxChars: s.number().min(LIMITS.promptMaxChars.min).max(LIMITS.promptMaxChars.max).step(1).default(100000)
     .description('Largest saved prompt configuration, in characters.').volatile(),
   admissionContextMaxPages: s.number().min(LIMITS.admissionContextMaxPages.min).max(LIMITS.admissionContextMaxPages.max).step(1).default(10)
@@ -24,6 +30,8 @@ export const Config = s.object({
 export type DeploymentConfig = ReturnType<typeof Config>
 export interface Machine {
   stateDir: string
+  role: Role
+  workerId: string
   promptMaxChars: Volatile<number>
   admissionContextMaxPages: Volatile<number>
   admissionContextTimeoutMs: Volatile<number>
@@ -38,8 +46,10 @@ const MOVED: Record<string, string> = {
 export function machineOf(config: DeploymentConfig): Machine {
   const unknown = Object.keys(config).filter(key => !(key in (Config.dict ?? {})))
   if (unknown.length) throw new Error(`dsh-superagent configuration has keys it does not use: ${unknown.map(key => MOVED[key] ? `${key} (now ${MOVED[key]})` : key).join(', ')}; docs/006-deployment.md lists the keys`)
-  const { stateDir, promptMaxChars, admissionContextMaxPages, admissionContextTimeoutMs } = config
-  return { stateDir, promptMaxChars, admissionContextMaxPages, admissionContextTimeoutMs }
+  const { stateDir, role, workerId, promptMaxChars, admissionContextMaxPages, admissionContextTimeoutMs } = config
+  if (role === 'worker' && !workerId) throw new Error('dsh-superagent with role worker needs a stable workerId')
+  if (role !== 'worker' && workerId) throw new Error('dsh-superagent sets workerId only with role worker')
+  return { stateDir, role: role as Role, workerId, promptMaxChars, admissionContextMaxPages, admissionContextTimeoutMs }
 }
 
 export const GithubAccountsSchema = z.object({

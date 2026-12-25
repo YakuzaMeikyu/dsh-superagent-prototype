@@ -23,6 +23,8 @@ import type { Deployment, Machine } from '../deployment.ts'
 import { environmentOf, ticketEnvironment, type Variable } from './execution-environment.ts'
 import type { SetupProblem } from '../setup.ts'
 import { DshExecutor, sourceTrigger, triggerMessage, workerSessionId } from '../executor/dsh.ts'
+import { CONTROL_STALE_MS, WORKER_STALE_MS, controlRecord, freshWorkers, heartbeatControl, heartbeatWorker, recoverStaleWorkers } from '../executor/worker-pool.ts'
+import { githubKind } from '../sources/github.ts'
 import { ticketCard } from './cards.ts'
 import { MasterAssessor } from './assessment.ts'
 import { KV } from '../kv.ts'
@@ -40,7 +42,7 @@ import { HealthBoard } from '../infra/health.ts'
 import { Outbox } from './outbox.ts'
 import { Passes } from './passes.ts'
 import { Setup } from './setup.ts'
-import { feishuSettings } from '../sources/feishu.ts'
+import { feishuKind, feishuSettings } from '../sources/feishu.ts'
 import { health, type Health, type SourceContext, type SourceHost } from '../sources/host.ts'
 import { Sessions } from './sessions.ts'
 import { Settings } from './settings.ts'
@@ -52,6 +54,15 @@ import { executorTools, type ExecutorToolsHost } from './tools/executor.ts'
 // Source plugins interact with dsh-superagent exclusively through the `SourceHost` service interface.
 declare module '@deepseek-ai/cordis' { interface Context { orchestrator: SourceHost } }
 const now = (): string => new Date().toISOString()
+/** How often the control and worker processes refresh heartbeats and reconcile shared Store state in a worker pool. */
+const POOL_TICK_MS = 2000
+/** How long a reply tool call waits for the control process to settle its queued messages before reporting the current status. */
+const REPLY_WAIT_MS = 3000
+/** Waits briefly for the control process to send the pending outbox messages a worker's tool queued. */
+async function waitReplies(store: Pick<Store, 'receipts'>): Promise<void> {
+  const deadline = Date.now() + REPLY_WAIT_MS
+  while (store.receipts.waiting().length && Date.now() < deadline) await new Promise(resolve => { setTimeout(resolve, 100) })
+}
 
 /**
  * Composition root of dsh-superagent that connects `Store`, `Setup`, `Engine`, `SourceRegistry`, `Effects`, `Outbox`, `Passes`, `Sessions`, `Settings`, `Prompts`, `DshExecutor`, and `MasterAssessor`.
@@ -82,17 +93,26 @@ export class Runtime extends Service implements SourceHost {
   private releaseLock?: () => Promise<void>
   private closingFlag = false
   private stopping?: Promise<void>
+  private poolLoop?: ReturnType<typeof setInterval>
+  private workerStartedAt = ''
   private readonly sourceDeps: SourceContextDeps
   private readonly toolHost: MainToolsHost & ExecutorToolsHost
   /** Non-zero while a main-Session tool is executing an Engine command, suppressing self-triggered domain event notices. */
   private quiet = 0
   constructor(ctx: Context, readonly machine: Machine, restart: () => void) {
-    super(ctx, 'orchestrator')
+    const worker = machine.role === 'worker'
+    // A worker takes a different service name, so source watcher plugins that inject `orchestrator` stay inactive in it.
+    super(ctx, worker ? 'orchestrator-worker' : 'orchestrator')
     const runtime = this
-    // Lock the state directory before opening the database so another process cannot migrate or write concurrently.
+    // The control or all-in-one process locks the state directory; each worker locks its own identity directory and shares the Store.
     mkdirSync(machine.stateDir, { recursive: true, mode: 0o700 })
     const compromised = (error: Error) => { this.runtimeHealth.set({ state: 'error', detail: error.message }); this.stopped.abort() }
-    const release = lockSync(machine.stateDir, { stale: 30_000, onCompromised: compromised })
+    let release: () => void
+    if (worker) {
+      const workerDir = join(machine.stateDir, 'workers', machine.workerId)
+      mkdirSync(workerDir, { recursive: true, mode: 0o700 })
+      release = lockSync(workerDir, { stale: 30_000, onCompromised: compromised })
+    } else release = lockSync(machine.stateDir, { stale: 30_000, onCompromised: compromised })
     this.releaseLock = async () => { release() }
     let opened: Store | undefined
     try {
@@ -107,13 +127,14 @@ export class Runtime extends Service implements SourceHost {
       store.set(KV.runtime.masterId, masterId)
       const commands = this.commands = new Commands(() => setup.deployment, setup.commandEnvironment, this.lifetime)
       const board = this.board
-      const effects = this.effects = new Effects(store, board)
+      const effects = this.effects = new Effects(store, board, undefined, worker ? machine.workerId : '')
       const sources = this.sources = new SourceRegistry(() => store.settings(), board, kind => {
-        // Sync source member lists once startup completes when a source plugin loads dynamically.
-        if (kind.policy?.sync) void this.ready?.then(() => this.settings.syncable().includes(kind.kind) ? this.settings.sync(kind.kind) : undefined)
+        // A worker registers kinds only for ticket context and environment; only the control process syncs member lists.
+        if (!worker && kind.policy?.sync) void this.ready?.then(() => this.settings.syncable().includes(kind.kind) ? this.settings.sync(kind.kind) : undefined)
           .catch(() => { /* sync() records its failure in health. */ })
         return () => {}
       })
+      const controlSide = !worker
       const links: LinkHost = { store, links: this.sourceLinks, commands, sources, lifetime: this.lifetime }
       const link = (trigger: Trigger, signal?: AbortSignal) => sourceLink(links, trigger, signal)
       const environment = (ticket: Ticket) => this.ticketEnvironment(ticket)
@@ -123,7 +144,7 @@ export class Runtime extends Service implements SourceHost {
       const sessions = this.sessions = new Sessions({ context: ctx, store, prompts, effects, health: board.claim('models'), masterId,
         lifetime: this.lifetime,
         closing: () => this.closing(), environment,
-        tools: (agent, ticket) => ticket ? executorTools(this.toolHost, ticket) : mainTools(this.toolHost, agent) })
+        tools: (agent, ticket) => ticket ? executorTools(this.toolHost, ticket) : mainTools(this.toolHost, agent) }, controlSide)
       const policyChanged: EngineForSettings['policyChanged'] = (from, to, effects) => { this.engine.policyChanged(from, to, effects) }
       this.settings = new Settings({ store, sources, engine: { policyChanged }, health: board, context: ctx, lifetime: this.lifetime, sessions,
         sourceHost: this, setup, requestPass: () => { this.passes.request() } })
@@ -132,8 +153,8 @@ export class Runtime extends Service implements SourceHost {
         repliedTo: trigger => repliedTo({ store, sources }, trigger) })
       this.assessor = new MasterAssessor({ get engine() { return runtime.engine }, commands, get deployment() { return setup.deployment }, effects,
         settings: () => store.settings(), paused: () => this.paused(), threadContext: trigger => sources.threadContext(trigger),
-        deliver: (id, text) => sessions.prompt(masterId, id, text, 'steer'), candidateCard: candidate => candidateCard(links, candidate) })
-      const outbox = this.outbox = new Outbox({ store, effects, sources, commands, paused: () => this.paused() })
+        deliver: (id, text) => sessions.prompt(masterId, id, text, 'steer'), candidateCard: candidate => candidateCard(links, candidate) }, controlSide)
+      const outbox = this.outbox = new Outbox({ store, effects, sources, commands, paused: () => this.paused() }, controlSide)
       const { assessor, executor } = this
       const policy = () => settingsPolicy(store.settings(), sources)
       const engine = this.engine = new Engine({ repo: store, scope: sources, policy, assessor, executor,
@@ -163,7 +184,7 @@ export class Runtime extends Service implements SourceHost {
         get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem }, receive: trigger => passes.receive(trigger) }
       this.toolHost = { context: ctx, engine, store, prompts, sessions, settings: this.settings, assessor, resources,
         get github() { return runtime.context({ kind: 'github', health: ['github'] }) },
-        requestPass: () => { passes.request() }, sendReplies: () => outbox.sent(),
+        requestPass: () => { passes.request() }, sendReplies: () => controlSide ? outbox.sent() : waitReplies(store),
         quietly: run => { this.quiet++; try { return run() } finally { this.quiet-- } } }
       this.ready = this.initialize()
     } catch (error) {
@@ -201,11 +222,34 @@ export class Runtime extends Service implements SourceHost {
   /** Hold evaluation, dispatch, and outbound delivery while paused or awaiting setup; sources still record incoming triggers. */
   private paused(): boolean { return !this.setup.configured() || this.store.settings().paused }
   private async initialize(): Promise<void> {
+    const role = this.machine.role
     // Register management HTTP routes before setup completes so operators can fix setup problems in the UI.
-    this.disposers.push(registerHttp(this.ctx, this.httpHost()))
+    if (role !== 'worker') this.disposers.push(registerHttp(this.ctx, this.httpHost()))
     if (!await this.setup.run(this.store.settings())) {
       this.runtimeHealth.set({ ...health('paused', 'setupPending'), at: now() })
       return
+    }
+    if (role === 'worker') {
+      // Keep the Source kinds for ticket environment and context without starting their watchers.
+      this.sources.register(githubKind)
+      this.sources.register(feishuKind)
+      const control = controlRecord(this.store)
+      if (!control || control.role !== 'control' || Date.now() - Date.parse(control.at) > CONTROL_STALE_MS) {
+        throw new Error('dsh-superagent worker needs a running control process (role control) on the same stateDir; start the control process first')
+      }
+      this.sessions.install()
+      this.executor.install()
+      this.workerStartedAt = now()
+      heartbeatWorker(this.store, this.machine.workerId, this.workerStartedAt)
+      this.executor.resume()
+      this.effects.start()
+      this.poolLoop = setInterval(() => { this.workerTick() }, POOL_TICK_MS)
+      this.runtimeHealth.set({ state: 'ready', detail: 'Worker is ready', at: now() })
+      return
+    }
+    const workers = freshWorkers(this.store)
+    if (role === 'all' && workers.length) {
+      throw new Error(`dsh-superagent workers are running on this stateDir (${workers.map(worker => worker.id).join(', ')}); set role control on this process or stop the workers`)
     }
     this.sessions.install()
     this.executor.install()
@@ -216,7 +260,32 @@ export class Runtime extends Service implements SourceHost {
     this.executor.resume()
     this.passes.start()
     this.effects.start()
+    heartbeatControl(this.store, role)
+    this.poolLoop = setInterval(() => { this.controlTick(role) }, POOL_TICK_MS)
     this.runtimeHealth.set({ state: 'ready', detail: 'Orchestrator is ready', at: now() })
+  }
+  /** Refreshes a worker's heartbeat, lets it pick up new effects, and stops local work that the shared Store ended. */
+  private workerTick(): void {
+    if (this.closing()) return
+    try {
+      heartbeatWorker(this.store, this.machine.workerId, this.workerStartedAt)
+      this.effects.kick()
+      this.executor.reconcile()
+    } catch (error) { this.ctx.logger.warn('dsh-superagent worker tick failed: %s', String(error)) }
+  }
+  /** Refreshes the control heartbeat and recovers tickets owned by stalled workers. */
+  private controlTick(role: 'all' | 'control'): void {
+    if (this.closing()) return
+    try {
+      heartbeatControl(this.store, role)
+      if (role === 'control') {
+        const recovered = recoverStaleWorkers(this.store, this.engine, Date.now(), WORKER_STALE_MS,
+          (ticketId, assignmentId) => {
+            this.effects.enqueue('launch', assignmentId, { ticketId, assignmentId })
+          })
+        if (recovered.length) this.ctx.logger.warn('dsh-superagent recovered Tickets of stalled workers: %s', recovered.join(', '))
+      }
+    } catch (error) { this.ctx.logger.warn('dsh-superagent control tick failed: %s', String(error)) }
   }
   private httpHost(): HttpHost {
     const runtime = this
@@ -230,7 +299,7 @@ export class Runtime extends Service implements SourceHost {
   /** Idempotent stop; concurrent or repeated calls share the same shutdown promise. */
   stop(): Promise<void> { return this.stopping ??= this.shutdown() }
   private async shutdown(): Promise<void> {
-    this.closingFlag = true; const passes = this.passes.stop(); this.stopped.abort()
+    this.closingFlag = true; if (this.poolLoop) clearInterval(this.poolLoop); const passes = this.passes.stop(); this.stopped.abort()
     try {
       this.assessor.stop()
       const ids = [this.masterId, ...this.store.tickets.list().map(ticket => workerSessionId(ticket.id))]

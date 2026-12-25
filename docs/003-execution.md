@@ -60,6 +60,14 @@ The configured concurrency limit applies to these slots, with one extra slot for
 
 Other Inputs, such as CI results, wait for a normal slot. A launch waits in `working / queued` until a slot is free. Launches run concurrently, so a slow prepare command delays only its own Ticket.
 
+### Worker processes
+
+One process can run everything (`role: all`, the default). A deployment can also split it into one control process (`role: control`) and one or more worker processes (`role: worker`, each with a stable `workerId`) sharing one `stateDir` and Store. The control process keeps the main Session, every Source, Settings, the management panel, relays, notices and the outbox; each worker runs Executor Sessions in its own DeepSeek Harness home.
+
+A Ticket belongs to the worker that launched its first Assignment (`workers-owner:<ticket id>`); later Assignments, Inputs and retries for that Ticket go to the same worker so its Session continues. A new Ticket's launch has no owner and any worker may claim it. Launch and delivery effects are claimed with a lease, so a stalled worker's claim expires; after a worker heartbeat is five minutes stale, the control process clears its ownership and restarts its running Assignments on other workers through the Engine, with the usual recovery note.
+
+Worker tools and Executor callbacks write the shared Store, and relays, replies, notices and questions still go through the control process to the main Session and the Ticket's conversation. People therefore confirm progress in the same thread and see every Ticket in the control panel. Each worker reconciles the Store on a short tick and stops local turns and background work that another process ended or replaced. The configured concurrency limit applies per worker process.
+
 ### Execution variables
 
 The prepare command and Executor instructions receive the same execution variables. The command reads environment variables; the Executor reads their values and descriptions in its prompt. None contains credentials.
@@ -104,6 +112,12 @@ A close does not end the Ticket while resumed, retried or recovered work is unfi
 Chat Channels receive one final notice about the pull-request outcome. GitHub already displays the outcome on the pull request itself. Removing a Ticket's Subscription to a pull request also stops it following that pull request.
 
 "Awaiting review" therefore means a `ready` Report with a pull request.
+
+### Archived Executor Sessions
+
+An hourly sweep archives the Executor Session of each Ticket that ended more than seven days ago in DeepSeek Harness's workspace registry. Archived Sessions are hidden from workspace surfaces and cannot take a model step until unarchived. A Session that is still active, already archived or unknown is skipped and tried again on a later sweep.
+
+When a person's message resumes an ended Ticket, or a retry or new notification starts work on an open Ticket, its Session is unarchived before the next message is delivered. The Session log and the Ticket remain in the Store.
 
 ### Follow-ups and context Threads
 

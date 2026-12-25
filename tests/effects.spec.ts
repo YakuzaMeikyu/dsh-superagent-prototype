@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { Effects, Later } from '../src/app/effects.ts'
+import { CLAIM_LEASE_MS, Effects, Later } from '../src/app/effects.ts'
 import { Store } from '../src/app/store.ts'
 import { HealthBoard } from '../src/infra/health.ts'
 import { deferred } from './fixtures/async.ts'
@@ -204,4 +204,63 @@ it('reports a failure of the queue itself under its kind, until a dispatch of th
 it('refuses a second handler for a kind', () => {
   effects.handle('relay', async () => {})
   expect(() => effects.handle('relay', async () => {})).toThrow('The relay effects already have a handler')
+})
+
+it('claims an exclusive effect for one worker and skips it for other workers', async () => {
+  const w1 = new Effects(store, new HealthBoard(), () => clock, 'w1')
+  const w2 = new Effects(store, new HealthBoard(), () => clock, 'w2')
+  w1.start(); w2.start()
+  const run1 = vi.fn(async () => {}), run2 = vi.fn(async () => {})
+  w1.handle('launch', run1, { claim: true }); w2.handle('launch', run2, { claim: true })
+  w1.enqueue('launch', 'a', { ticketId: 't', assignmentId: 'a' })
+  await Promise.all([w1.idle('launch'), w2.idle('launch')])
+  expect(run1.mock.calls.length + run2.mock.calls.length).toBe(1)
+  expect(w1.pending('launch', 'a')).toBe(false)
+})
+
+it('skips an exclusive effect whose payload this worker may not claim', async () => {
+  const w1 = new Effects(store, new HealthBoard(), () => clock, 'w1')
+  const w2 = new Effects(store, new HealthBoard(), () => clock, 'w2')
+  w1.start(); w2.start()
+  const run1 = vi.fn(async () => {}), run2 = vi.fn(async () => {})
+  w1.handle('delivery', run1, { claim: true, claims: () => true })
+  w2.handle('delivery', run2, { claim: true, claims: () => false })
+  w1.enqueue('delivery', 't', { ticketId: 't' })
+  await Promise.all([w1.idle('delivery'), w2.idle('delivery')])
+  expect(run1).toHaveBeenCalledTimes(1)
+  expect(run2).not.toHaveBeenCalled()
+})
+
+it('releases an exclusive claim after a Later deferral so another worker can run it', async () => {
+  const w1 = new Effects(store, new HealthBoard(), () => clock, 'w1')
+  const w2 = new Effects(store, new HealthBoard(), () => clock, 'w2')
+  w1.start(); w2.start()
+  const run1 = vi.fn(async () => { throw new Later('owned elsewhere') })
+  const run2 = vi.fn(async () => {})
+  w1.handle('launch', run1, { claim: true, retry: [1000, 1000] }); w2.handle('launch', run2, { claim: true })
+  w1.enqueue('launch', 'a', { ticketId: 't', assignmentId: 'a' })
+  await w1.idle('launch')
+  expect(store.db.prepare("SELECT owner, lease FROM effect WHERE kind = 'launch' AND key = 'a'").get()).toMatchObject({ owner: '', lease: 0 })
+  clock += 1000
+  await w2.idle('launch')
+  expect(run2).toHaveBeenCalledTimes(1)
+})
+
+it('hands a claimed effect to another worker once its lease expires', async () => {
+  const w1 = new Effects(store, new HealthBoard(), () => clock, 'w1')
+  const w2 = new Effects(store, new HealthBoard(), () => clock, 'w2')
+  w1.start(); w2.start()
+  const hold = deferred()
+  const run1 = vi.fn(async () => { await hold.promise })
+  const run2 = vi.fn(async () => {})
+  w1.handle('launch', run1, { claim: true }); w2.handle('launch', run2, { claim: true })
+  w1.enqueue('launch', 'a', { ticketId: 't', assignmentId: 'a' })
+  await vi.waitFor(() => expect(run1).toHaveBeenCalledTimes(1))
+  await w2.idle('launch')
+  expect(run2).not.toHaveBeenCalled()
+  clock += CLAIM_LEASE_MS + 1
+  await w2.idle('launch')
+  expect(run2).toHaveBeenCalledTimes(1)
+  hold.resolve()
+  await w1.idle('launch')
 })

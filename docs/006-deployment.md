@@ -93,9 +93,24 @@ Copy [examples/profile.cordis.patch.yml](../examples/profile.cordis.patch.yml) t
 | Key | Required | Meaning |
 | --- | --- | --- |
 | `stateDir` | yes | Absolute path: the database, the lock, the command shims in `worker-bin`, the agent's git configuration and, by default, the Ticket directories in `work`. Back it up before upgrades |
+| `role` | no | `all` (default) runs the control plane and Executor Sessions in one process; `control` runs the main Session, Sources, panel, relays and outbox only; `worker` runs Executor Sessions for the shared `stateDir` |
+| `workerId` | no | Required with `role: worker`; a stable identity of letters, digits, `.`, `_` and `-` up to 64 characters, kept across restarts so the worker keeps its Sessions. Refused with other roles |
 | `promptMaxChars`, `admissionContextMaxPages`, `admissionContextTimeoutMs` | no | The largest saved prompt configuration, and how many Thread pages one assessment reads within what time |
 
 After the first start, edit machine limits in **Settings → Deployment** or the DeepSeek Harness Plugin Manager. Changes apply without restart. `stateDir` cannot be changed there. Invalid values or unknown configuration keys prevent startup; the log identifies the key.
+
+### Worker pool
+
+To run Executor Sessions in separate DeepSeek Harness processes, give the control profile `role: control` and run one or more worker profiles with the same `stateDir`, each in its own `DSH_HOME`:
+
+- A worker profile loads the same `dsh-superagent` bundle, prompt and model provider configuration, and credentials as the control profile. It needs its own `webserver.port` (loopback) and its own `DSH_HOME`; do not share a DeepSeek Harness home between processes.
+- Set `role: worker` and a unique stable `workerId` on each worker's `dsh-superagent` row. Keep the `workerId` when restarting that worker so its Sessions and Tickets stay together. Its `stateDir` must be the control's `stateDir`.
+- Leave `role: all` out of a pool: the control process refuses to start beside fresh workers, and a worker refuses to start without a fresh control heartbeat. Start the control process first.
+- Source watchers and the WeChat plugin inject the `orchestrator` service, which only the control process provides; workers therefore stay out of polling and chat polling even if their profile lists those entries. Workers register the GitHub and Feishu Source kinds themselves for Ticket environment and context.
+- Keep the `stateDir` on a local filesystem both processes see. Ticket directories under it are shared, while each Ticket's worker Session lives in its owner worker's `DSH_HOME`; opening a worker's Session in the workspace UI means opening that worker's DeepSeek Harness.
+- A restart of a worker interrupts its running Assignments; they restart with a recovery note when it comes back (or the control recovers them after its heartbeat has been stale for five minutes). Restart workers one at a time to keep other workers serving.
+
+Each worker enforces `settings.executor.maxWorkers` itself, so a pool of N workers can run up to N times the limit at once. The panel's load counts running Tickets across the pool against that limit.
 
 ## Start and stop
 
@@ -300,3 +315,4 @@ Setup problems appear on the overview with a link to the fix, in the panel's lan
 | The log says the plugin is incompatible with the running dsh | Install a DeepSeek Harness version within the `engines.dsh` range |
 | The panel shows "Failed to load plugins" after a DeepSeek Harness upgrade | Restart the running instance |
 | Nothing happens after a mention | Check that the author is on the Source's allowed list, the Source is on, and processing is not paused. On GitHub, a mention added by editing an Issue's body is not received; mention the agent in a comment |
+| An old Ticket's Session is missing from the workspace | Executor Sessions of Tickets that ended more than seven days ago are archived; a new message on the Ticket unarchives its Session, or unarchive it in the workspace UI |

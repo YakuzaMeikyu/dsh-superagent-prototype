@@ -1,6 +1,7 @@
 /** DSH executor: manages one persistent worker session and workspace directory per ticket. */
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { mkdir, rmdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -18,12 +19,52 @@ import { WorktreeNameSchema } from '../app/assessment.ts'
 import { resultRelay } from '../app/notices.ts'
 import type { HealthEntry } from '../infra/health.ts'
 import { cancelled, collectJob, killJobs, runningJobs, stopBackground, stopSubagents, until, untilQuiet } from './background.ts'
+import { claimOwner, ownedTickets, ownerOf } from './worker-pool.ts'
 
 const now = (): string => new Date().toISOString()
 /** Returns the worker session ID (`worker-<ticketId>`) for a ticket. */
 export const workerSessionId = (ticketId: string): string => `worker-${ticketId}`
 /** Returns the ticket ID for a worker session ID (`worker-<ticketId>`), or undefined for non-worker sessions. */
 export const ticketOfSession = (sessionId: string): string | undefined => sessionId.startsWith('worker-') ? sessionId.slice('worker-'.length) : undefined
+/** The worker Session id of each ended Ticket whose end is at least `afterMs` before `now`. */
+export function endedWorkerSessions(tickets: readonly Ticket[], now: number, afterMs = SESSION_ARCHIVE_AFTER_MS): string[] {
+  return tickets.flatMap(ticket => {
+    if (!ticket.ended) return []
+    const ended = Date.parse(ticket.ended.at)
+    return Number.isFinite(ended) && now - ended >= afterMs ? [workerSessionId(ticket.id)] : []
+  })
+}
+/**
+ * Archives worker Sessions of ended Tickets older than the retention window through DSH's workspace registry, hiding them
+ * from workspace surfaces and blocking later steps until unarchived. Sessions that are already archived, still active or
+ * unknown are skipped; a later sweep tries the skipped ones again. Returns the Sessions archived by this sweep.
+ */
+export async function archiveEndedWorkerSessions(registry: Pick<WorkspaceRegistry, 'archivedSessionIds' | 'archiveSession'>,
+  tickets: readonly Ticket[], now: number, afterMs = SESSION_ARCHIVE_AFTER_MS): Promise<string[]> {
+  const archived = new Set<string>(registry.archivedSessionIds)
+  const done: string[] = []
+  for (const id of endedWorkerSessions(tickets, now, afterMs)) {
+    if (archived.has(id)) continue
+    try {
+      await registry.archiveSession(id as SessionId)
+      archived.add(id)
+      done.push(id)
+    } catch {
+      // The Session is active or unknown; it is retried on a later sweep.
+    }
+  }
+  return done
+}
+/** Unarchives `sessionId` when the workspace registry has it archived, so a resumed Ticket's worker can take a step. */
+export async function unarchiveSession(registry: Pick<WorkspaceRegistry, 'archivedSessionIds' | 'unarchiveSession'>, sessionId: string): Promise<boolean> {
+  if (!registry.archivedSessionIds.includes(sessionId as SessionId)) return false
+  await registry.unarchiveSession(sessionId as SessionId)
+  return true
+}
+/** How long an ended Ticket keeps its worker Session visible before the archive sweep hides it: seven days. */
+export const SESSION_ARCHIVE_AFTER_MS = 7 * 24 * 60 * 60 * 1000
+/** How often the archive sweep runs: one hour. */
+export const SESSION_ARCHIVE_SWEEP_MS = 60 * 60 * 1000
 /** Maximum runtime for a workspace prepare command. */
 const PREPARE_TIMEOUT_MS = 10 * 60_000
 /** Maximum transient retry attempts for a launch or worker turn, and the initial backoff before resuming a turn. */
@@ -62,12 +103,12 @@ export interface ExecutorHost {
   /** Where the Executor reports what happened to Assignments and Inputs. */
   readonly engine: Pick<EngineForExecutor, 'assignmentStarted' | 'inputsDelivered' | 'inputsRead' | 'turnEnded' | 'deliveryFailed' | 'report'
     | 'assignmentInterrupted'>
-  readonly store: Pick<Store, 'tickets' | 'triggers' | 'set' | 'settings' | 'atomic' | 'afterCommit'>
+  readonly store: Pick<Store, 'tickets' | 'triggers' | 'set' | 'get' | 'keys' | 'settings' | 'atomic' | 'afterCommit'>
   /** Durable effect queue through which launches and input deliveries run. */
   readonly effects: Pick<Effects, 'enqueue' | 'handle'>
   /** The `worker` health entry, which reports whether background worker event handling failed. */
   readonly health: HealthEntry
-  readonly machine: Pick<Machine, 'stateDir'>
+  readonly machine: Pick<Machine, 'stateDir' | 'role' | 'workerId'>
   readonly lifetime: AbortSignal
   /** Session manager for worker sessions and for relaying worker reports to the main Session. */
   readonly sessions: Pick<Sessions, 'ensure' | 'prompt' | 'promptedId' | 'relay' | 'holds'>
@@ -228,11 +269,18 @@ export class DshExecutor implements Executor {
   constructor(private readonly host: ExecutorHost) {
     this.slots = new WorkerSlots(() => host.store.tickets.open().filter(ticket => this.running(ticket)).map(ticket => ticket.id),
       () => host.store.settings().executor.maxWorkers)
-    // Each launch reserves a worker slot so launches run concurrently while slots are free.
+    // A control-only process leaves Executor Sessions to the worker processes.
+    if (host.machine.role === 'control') return
+    const workerId = host.machine.workerId
+    const worker = host.machine.role === 'worker'
+    // Each launch reserves a worker slot so launches run concurrently while slots are free. In a worker pool a launch is
+    // claimed by the owning worker, or by any worker while the ticket has no owner.
     host.effects.handle('launch', payload => this.launchQueued(payload), { limit: () => host.paused() ? 0 : this.slots.launches(),
-      retry: [5000, 300_000] })
+      retry: [5000, 300_000], ...worker ? { claim: true, claims: ({ ticketId }: { ticketId: string }) => {
+        const owner = ownerOf(host.store, ticketId); return !owner || owner.workerId === workerId } } : {} })
     // Failed input deliveries are recorded on the ticket itself rather than reported through the `delivery` effect health entry (`quiet: true`).
-    host.effects.handle('delivery', payload => this.deliverQueued(payload.ticketId), { limit: () => host.paused() ? 0 : 4, quiet: true })
+    host.effects.handle('delivery', payload => this.deliverQueued(payload.ticketId), { limit: () => host.paused() ? 0 : 4, quiet: true,
+      ...worker ? { claim: true, claims: ({ ticketId }: { ticketId: string }) => ownerOf(host.store, ticketId)?.workerId === workerId } : {} })
   }
   /** Populates a newly accepted ticket's `execution` attributes (worktree name, workspace directory, and assignment text). */
   prepare(ticket: Ticket, outcome: Extract<AssessmentOutcome, { kind: 'accept' }>): Ticket {
@@ -293,6 +341,10 @@ export class DshExecutor implements Executor {
     const first = this.host.store.tickets.get(ticketId)
     const target = first && liveTicket(first) ? runningAssignment(first) : undefined
     if (!first || !target || !first.undelivered.length) return
+    if (this.host.machine.role === 'worker') {
+      const owner = ownerOf(this.host.store, ticketId)
+      if (!owner || owner.workerId !== this.host.machine.workerId) throw new Later('This worker does not own the ticket')
+    }
     let woken = false
     try {
       for (;;) {
@@ -355,18 +407,42 @@ export class DshExecutor implements Executor {
    * report with no Input delivered since, and stops its shell jobs and subagents, including jobs it left to a person.
    */
   stop(ticket: Ticket, assignment: Assignment, reason: string): void {
+    if (this.host.machine.role === 'control') return
     this.transient.delete(assignment.id); this.transient.delete(`launch:${assignment.id}`)
-    const report = assignment.report
-    const busy = !!assignment.deliveredAt && !!report && assignment.deliveredAt >= report.at
+    this.host.store.afterCommit(() => { this.stopLocal(ticket.id, assignment, reason) })
+  }
+  /** Stops the local worker turn and background work of `ticketId` for an ended Assignment; no-op for a Session not loaded here. */
+  private stopLocal(ticketId: string, assignment: Assignment | undefined, reason: string): void {
+    const report = assignment?.report
+    const busy = !!assignment?.deliveredAt && !!report && assignment.deliveredAt >= report.at
     const ownTurn = (report?.state === 'ready' || report?.state === 'dropped') && !busy
-    const sessionId = workerSessionId(ticket.id)
-    this.host.store.afterCommit(() => {
-      this.settling.get(ticket.id)?.abort()
-      if (!ownTurn) this.host.context.agents.get(sessionId as SessionId)?.cancel({ kind: 'user' }, { keepInbox: false })
-      // Its shell jobs and subagents stop with it, also those of a worker that ends its own turn.
-      this.stopWork(ticket.id, reason)
-      this.left.get(ticket.id)?.collect.abort(); this.left.delete(ticket.id); this.personal.delete(ticket.id)
-    })
+    const sessionId = workerSessionId(ticketId)
+    this.settling.get(ticketId)?.abort()
+    if (!ownTurn) this.host.context.agents.get(sessionId as SessionId)?.cancel({ kind: 'user' }, { keepInbox: false })
+    // Its shell jobs and subagents stop with it, also those of a worker that ends its own turn.
+    this.stopWork(ticketId, reason)
+    this.left.get(ticketId)?.collect.abort(); this.left.delete(ticketId); this.personal.delete(ticketId)
+  }
+  /**
+   * In a worker process, stops local work whose Ticket or Assignment ended or was replaced while another process changed
+   * the shared Store (the control plane stopping a ticket or retrying it). Runs on the worker's tick.
+   */
+  reconcile(): void {
+    if (this.host.machine.role !== 'worker' || this.host.closing()) return
+    for (const { ticketId, owner } of ownedTickets(this.host.store, this.host.machine.workerId)) {
+      const ticket = this.host.store.tickets.get(ticketId)
+      const running = ticket && liveTicket(ticket) ? runningAssignment(ticket) : undefined
+      if (running && running.id === owner.assignmentId) continue
+      if (!this.hasLocalWork(ticketId)) continue
+      const assignment = ticket?.assignments.find(item => item.id === owner.assignmentId)
+      const reason = ticket?.ended ? ticket.ended.reason ?? ticket.ended.outcome : assignment?.endedReason ?? 'ended'
+      this.stopLocal(ticketId, assignment, reason)
+    }
+  }
+  /** Whether the ticket has a local Session with a running turn, settled look, left jobs, or stopping background work. */
+  private hasLocalWork(ticketId: string): boolean {
+    const agent = this.host.context.agents.get(workerSessionId(ticketId) as SessionId)
+    return !!agent && (agent.status !== 'idle' || this.settling.has(ticketId) || this.left.has(ticketId) || this.stopping.has(ticketId))
   }
   /** Stop what a ticket's worker runs in the background (see `stopBackground`). */
   private stopWork(ticketId: string, reason: string, keepInbox = false): void {
@@ -401,7 +477,13 @@ export class DshExecutor implements Executor {
     await until(stop(), undefined, SHUTDOWN_STOP_MS)
   }
   /** Number of open tickets whose worker holds a worker slot: its turn runs, or its shell jobs or subagents still run after its turn ended. */
-  activeCount(): number { return this.host.store.tickets.open().filter(ticket => this.running(ticket)).length }
+  activeCount(): number {
+    // The control process has no local Executor Sessions: it counts open tickets whose Assignment runs and does not wait for a person.
+    if (this.host.machine.role === 'control') {
+      return this.host.store.tickets.open().filter(ticket => !!runningAssignment(ticket) && !waitsForPerson(ticket)).length
+    }
+    return this.host.store.tickets.open().filter(ticket => this.running(ticket)).length
+  }
   /** Whether a ticket's worker holds a worker slot: its turn runs, or its shell jobs or subagents do after its turn ended. */
   private running(ticket: Ticket): boolean {
     if (!runningAssignment(ticket)) return false
@@ -431,6 +513,9 @@ export class DshExecutor implements Executor {
     const source = sourceTrigger(this.host, ticket)
     const workspace = ticket.execution?.directory ?? ''
     if (!current()) return
+    // A worker owns the ticket it launches; another worker's owned ticket is never launched here.
+    if (this.host.machine.role === 'worker'
+      && !claimOwner(this.host.store, ticket.id, this.host.machine.workerId, assignment.id)) throw new Later('Another worker owns the ticket')
     // Prepare the workspace directory once; an existing directory counts as already prepared, including worktrees created before `prepare` commands existed.
     if (!await stat(workspace).then(() => true, () => false)) {
       await this.prepareDirectory(ticket)
@@ -475,6 +560,7 @@ export class DshExecutor implements Executor {
   }
   /** Subscribes to host `agent/status`, `agent/inbox/claimed`, `session/event` and `agent/error` events for worker sessions. Call once at startup. */
   install(): void {
+    if (this.host.machine.role === 'control') return
     const ctx = this.host.context
     this.disposers.push(ctx.on('agent/status', ({ agent, status }) => {
       // A turn that starts ends the look at its worker's background work; the turn's own idle looks afresh.
@@ -509,6 +595,18 @@ export class DshExecutor implements Executor {
       if (this.retries(assignment.id, error)) { this.resumeAfter(ticket.id, assignment.id, error); return }
       void this.background(Promise.resolve().then(() => { this.failed(ticket.id, String(error)) }))
     }))
+    this.scheduleArchive()
+  }
+  /** Archives worker Sessions of ended Tickets that ended before the retention window; active or unknown Sessions are retried on a later sweep. */
+  async archiveEndedSessions(now = Date.now()): Promise<void> {
+    await archiveEndedWorkerSessions(this.host.context.workspaceRegistry, this.host.store.tickets.list(), now)
+  }
+  /** Schedules the periodic archive sweep, each sweep after the previous one finishes. */
+  private scheduleArchive(): void {
+    this.after(SESSION_ARCHIVE_SWEEP_MS, () => {
+      if (this.host.closing()) return
+      void this.background(this.archiveEndedSessions()).finally(() => { if (!this.host.closing()) this.scheduleArchive() })
+    })
   }
   /** Unsubscribes from host agent events and clears any pending transient-retry timers. */
   dispose(): void {
@@ -522,8 +620,13 @@ export class DshExecutor implements Executor {
    * while failed launches (`waitsForPerson`) wait for a person's message or a retry.
    */
   resume(): void {
+    const role = this.host.machine.role
+    if (role === 'control') return
+    // A worker process only recovers its own tickets; other workers keep theirs across this process's restart.
+    const owned = role === 'worker' ? new Set(ownedTickets(this.host.store, this.host.machine.workerId).map(item => item.ticketId)) : undefined
     // Launch pending tickets oldest first (in acceptance order).
     for (const ticket of this.host.store.tickets.open().sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+      if (owned && !owned.has(ticket.id)) continue
       const running = runningAssignment(ticket), latest = latestAssignment(ticket)
       if (running) {
         // A restart within this process left DSH's Sessions, jobs and subagents running: they stop first. The inbox keeps an

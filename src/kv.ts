@@ -31,6 +31,15 @@ export const KV = {
     builtIn: family<string, [base: string]>('prompt-built-in:') },
   /** Runtime: the main Session's ID. */
   runtime: { masterId: record<string>('master-id') },
+  /**
+   * Worker pool: `control` is the heartbeat of the control process and the role it runs, `worker:<id>` the heartbeat of
+   * each DSH worker process, and `owner:<ticket id>` the worker whose Session runs the ticket's current Assignment.
+   */
+  workers: {
+    control: record<{ role: 'all' | 'control' | 'worker'; at: string; pid: number }>('workers-control'),
+    worker: family<{ id: string; startedAt: string; heartbeatAt: string; pid: number }, [id: string]>('workers-worker:'),
+    owner: family<{ workerId: string; assignmentId: string; at: string }, [ticketId: string]>('workers-owner:'),
+  },
   /** Sessions: prompt revisions each Session has worked under, ordered oldest first; the last entry (`.at(-1)`) is its active revision. */
   sessions: { prompts: family<number[], [session: string]>('session-prompts:') },
   /** Schema 11 migration: legacy main-Session queues imported into the effect table. */

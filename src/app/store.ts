@@ -61,7 +61,9 @@ export class Store implements Repositories {
     this.read = storeReads(this.db)
     try {
       chmodSync(path, 0o600)
-      this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+      // WAL with synchronous=NORMAL skips an fsync per commit, so the main thread does not wait on the disk for every write;
+      // a power loss can discard the most recent committed transactions, while the database remains consistent.
+      this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
       const version = this.get(KV.store.schema)
       if (version !== undefined && version > SCHEMA_VERSION) throw new Error(`Unsupported orchestrator database version ${version}`)
       if (version !== undefined && version < OLDEST_SCHEMA) throw new Error(tooOld(version))
@@ -79,7 +81,7 @@ export class Store implements Repositories {
               PRIMARY KEY (thread, id));
             CREATE TABLE IF NOT EXISTS effect (kind TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, seq INTEGER NOT NULL,
               generation INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '', due INTEGER NOT NULL,
-              since TEXT NOT NULL, PRIMARY KEY (kind, key));
+              since TEXT NOT NULL, owner TEXT NOT NULL DEFAULT '', lease INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kind, key));
             CREATE INDEX IF NOT EXISTS trigger_at ON trigger(at);
             CREATE INDEX IF NOT EXISTS trigger_thread_at ON trigger_thread(thread, at);
             CREATE INDEX IF NOT EXISTS decision_thread ON decision(thread);
@@ -116,7 +118,10 @@ export class Store implements Repositories {
         this.db.exec(`CREATE INDEX IF NOT EXISTS ${table}_${name} ON ${table}(${name}) WHERE ${name} IS NOT NULL`)
       }
     }
-    if (!columns('effect').has('generation')) this.db.exec('ALTER TABLE effect ADD COLUMN generation INTEGER NOT NULL DEFAULT 0')
+    const effect = columns('effect')
+    if (!effect.has('generation')) this.db.exec('ALTER TABLE effect ADD COLUMN generation INTEGER NOT NULL DEFAULT 0')
+    if (!effect.has('owner')) this.db.exec("ALTER TABLE effect ADD COLUMN owner TEXT NOT NULL DEFAULT ''")
+    if (!effect.has('lease')) this.db.exec('ALTER TABLE effect ADD COLUMN lease INTEGER NOT NULL DEFAULT 0')
   }
   /** Closes the underlying SQLite database connection. */
   close(): void { this.db.close() }
