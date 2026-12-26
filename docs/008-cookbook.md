@@ -178,6 +178,7 @@ export async function sendWebhook(host: Pick<SourceContext, 'commands'>, message
 - **Permanent versus retryable failure.** Return `sent` on success and `gone` only when delivery is permanently impossible, such as the example's 410. A gone message is retained as dropped and never queued again; it appears in `GET sources` and on the Source page. Throw for other failures so Outbox retries after 5 seconds, doubling to 300 seconds. `CliError.code` is the code reported by the CLI output.
 - **Allowed destinations.** `allowed(address, config)` checks only the saved address and current configuration. Put every required fact in the address; for example, Feishu records whether the chat is direct. A destination no longer listened to is dropped, while a disabled Source leaves messages waiting. Without `allowed`, all addresses are permitted while the Source is enabled.
 - **Links.** `link(address, links)` returns the URL and label the panel displays through `SourceRegistry.link`.
+- **System notices.** A Channel may add `notice: { fields, check, thread }` so throughput alerts and other system notices can use it without a Thread. `fields` describes the address form in Settings → Alerts, `check(address, config)` returns why an address cannot receive a notice, and `thread(address, config)` names the Thread of its receipt. Without `notice`, the panel edits the address as raw JSON, and the Channel receives whatever address the operator saves.
 
 ### 6. Thread context for assessments
 

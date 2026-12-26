@@ -68,6 +68,14 @@ A Ticket belongs to the worker that launched its first Assignment (`workers-owne
 
 Worker tools and Executor callbacks write the shared Store, and relays, replies, notices and questions still go through the control process to the main Session and the Ticket's conversation. People therefore confirm progress in the same thread and see every Ticket in the control panel. Each worker reconciles the Store on a short tick and stops local turns and background work that another process ended or replaced. The configured concurrency limit applies per worker process.
 
+### Throughput alerts
+
+Each process monitors the managed Sessions it runs, the main Session in the control process and each Executor Session in its worker, through DeepSeek Harness's durable `session/event` stream. This is an event hook inside the plugin, not a webhook: `ctx.webhookRuntime` starts Sessions from external deliveries, and the Claude Code and Codex hook packages are not part of this profile. The `dsh-context` plugin projects the same throughput, but it is an external plugin in each DSH home and is not a dependency of dsh-superagent.
+
+For each assembled `assistant/message` whose step reports output tokens and stream timing, throughput is `usage.outputTokens / decodeMs`, with decode time running from the first token (including one recorded on an earlier `assistant/attempt` of the same step) to the message. That matches DeepSeek Harness `sessionStats` and the `dsh-context` output speed. Steps shorter than `minDecodeMs` are ignored. When throughput stays below `minTokensPerSecond` for `consecutiveSteps` measured steps, the `alerts` settings enable alerts, and a Channel is configured, the Session's process queues one `notice` in the shared Outbox. A per-Session cooldown suppresses further notices for `cooldownMinutes`. A worker therefore alerts on its own Executor Sessions while the control process delivers the notice through the configured Channel; the control process alerts on the main Session itself.
+
+The notice names the Session (`worker-<ticket id>` or the main Session id), its Ticket title and worker id when known, the approximate throughput in `tokens/s`, and the threshold. A Channel is any installed Source whose kind declares `channel`: `{"source": "wechat", "address": {}}` uses the mounted WeChat channel, whose address is ignored and whose bound owner receives the text; `{"source": "github", "address": {"number": "42"}}` comments on that Issue or pull request. A Source kind may declare fields and validation for such notice addresses through `SourceChannel.notice`; the panel edits those fields, or a raw JSON address when the kind declares none.
+
 ### Execution variables
 
 The prepare command and Executor instructions receive the same execution variables. The command reads environment variables; the Executor reads their values and descriptions in its prompt. None contains credentials.

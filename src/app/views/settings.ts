@@ -22,11 +22,17 @@ function policyOf(sources: SourceRegistry, id: string, health: HealthMap) {
  */
 export function settingsView(store: Store, sources: SourceRegistry, health: HealthMap, setup: SetupState, stateDir: string) {
   const settings = store.settings()
-  const block = <V>(name: 'policy' | 'eval' | 'executor', value: V) => ({ value, revision: store.blockRevision(name) })
+  const block = <V>(name: 'policy' | 'eval' | 'executor' | 'alerts', value: V) => ({ value, revision: store.blockRevision(name) })
   return {
     policyVersion: policyVersion(settings),
     blocks: { policy: block('policy', settings.policy), eval: block('eval', settings.eval), executor: block('executor',
-      settings.executor) },
+      settings.executor), alerts: block('alerts', settings.alerts) },
+    channels: sources.instances(settings).flatMap(instance => {
+      if (!instance.installed) return []
+      const kind = sources.kind(instance.kind), channel = kind?.channel
+      if (!kind || !channel) return []
+      return [{ id: instance.id, title: kind.title, fields: channel.notice ? channel.notice.fields : null }]
+    }),
     sources: sources.instances(settings).map(instance => {
       const kind = sources.kind(instance.kind)
       const problem = problemOf(instance.id, setup)

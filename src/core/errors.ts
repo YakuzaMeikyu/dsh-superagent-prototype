@@ -42,6 +42,9 @@ export const USER_ERRORS = {
   promptPlaceholders: ['refused', 'The “{part}” template must keep {placeholders}, which the system fills in'],
   promptPartEmpty: ['refused', 'The “{part}” part cannot be empty; reset it to follow its built-in text'],
   sourceNotInstalled: ['refused', 'The {source} Source kind is not installed'],
+  alertChannelRequired: ['refused', 'Select a channel before enabling throughput alerts'],
+  alertChannelUnavailable: ['refused', 'The alert channel {source} is unavailable: the Source is not installed or has no Channel'],
+  alertChannelInvalid: ['refused', 'Invalid target address for alert channel {source}: {reason}'],
   noLabels: ['refused', 'This Source has no names to refresh'],
   nothingToSync: ['refused', 'The {source} Source\'s part of the Policy has nothing to sync from, or the Source is off or waiting for setup'],
 } as const satisfies Record<string, readonly ['missing' | 'refused', string]>
