@@ -96,15 +96,28 @@ export const ExecutorConfigSchema = z.object({
   blockedCommands: z.array(CommandNameSchema).default([]),
 }).strict()
 export const SourceInstanceSchema = z.object({ enabled: z.boolean().default(true), config: z.record(z.string(), z.unknown()).default({}) }).strict()
+/** Target of a system notice sent through an installed Source's Channel, such as a throughput alert. */
+export const AlertChannelSchema = z.object({ source: z.string().regex(/^[a-z][a-z0-9-]*$/), address: z.record(z.string(), z.string()).default({}) }).strict()
+/** Throughput alert settings: the threshold and cooldown of a low-throughput step, and the Channel a notice goes to. */
+export const AlertConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  minTokensPerSecond: z.number().min(LIMITS.throughputMinTokensPerSecond.min).max(LIMITS.throughputMinTokensPerSecond.max).default(50),
+  minDecodeMs: z.number().int().min(LIMITS.throughputMinDecodeMs.min).max(LIMITS.throughputMinDecodeMs.max).default(1000),
+  consecutiveSteps: z.number().int().min(LIMITS.throughputConsecutiveSteps.min).max(LIMITS.throughputConsecutiveSteps.max).default(1),
+  cooldownMinutes: z.number().int().min(LIMITS.throughputCooldownMinutes.min).max(LIMITS.throughputCooldownMinutes.max).default(10),
+  channel: AlertChannelSchema.nullable().default(null),
+}).strict()
+export type AlertConfig = z.infer<typeof AlertConfigSchema>
 export const SettingsSchema = z.object({
   paused: z.boolean().default(false),
   sources: z.record(z.string().regex(/^[a-z][a-z0-9-]*$/), SourceInstanceSchema).default({}),
   policy: PolicyConfigSchema.default(() => PolicyConfigSchema.parse({})),
   eval: EvalConfigSchema.default(() => EvalConfigSchema.parse({})),
   executor: ExecutorConfigSchema.default(() => ExecutorConfigSchema.parse({})),
+  alerts: AlertConfigSchema.default(() => AlertConfigSchema.parse({})),
 }).strict()
 export type Settings = z.infer<typeof SettingsSchema>
-export type SettingsBlock = 'policy' | 'eval' | 'executor' | `source:${string}`
+export type SettingsBlock = 'policy' | 'eval' | 'executor' | 'alerts' | `source:${string}`
 export type SettingsSave = SettingsBlock | 'pause'
 export type SettingsOrigin = 'panel' | 'tool' | 'sync'
 

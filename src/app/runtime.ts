@@ -40,6 +40,7 @@ import { eventNotice, followupNotice } from './notices.ts'
 import { pullEndNotices } from '../sources/github-pull.ts'
 import { HealthBoard } from '../infra/health.ts'
 import { Outbox } from './outbox.ts'
+import { ThroughputAlerts } from './throughput-alerts.ts'
 import { Passes } from './passes.ts'
 import { Setup } from './setup.ts'
 import { feishuKind, feishuSettings } from '../sources/feishu.ts'
@@ -81,6 +82,7 @@ export class Runtime extends Service implements SourceHost {
   readonly executor: DshExecutor
   readonly assessor: MasterAssessor
   readonly outbox: Outbox
+  readonly throughput: ThroughputAlerts
   readonly engine: Engine
   readonly passes: Passes
   readonly ready: Promise<void>
@@ -135,6 +137,20 @@ export class Runtime extends Service implements SourceHost {
         return () => {}
       })
       const controlSide = !worker
+      const outbox = this.outbox = new Outbox({ store, effects, sources, commands, paused: () => this.paused() }, controlSide)
+      const throughput = this.throughput = new ThroughputAlerts({ store, outbox,
+        channel: (source, address) => {
+          const kind = sources.kind(source)
+          const thread = kind?.channel?.notice?.thread?.(address, sources.instance(source)?.config ?? {}) ?? `${source}:alert`
+          return { source, thread, address }
+        },
+        label: sessionId => {
+          const ticketId = sessionId.startsWith('worker-') ? sessionId.slice('worker-'.length) : undefined
+          const title = ticketId ? store.tickets.get(ticketId)?.title : undefined
+          const parts = [title, machine.workerId ? `worker ${machine.workerId}` : undefined].filter(Boolean)
+          return parts.length ? parts.join(' · ') : undefined
+        },
+        report: error => ctx.logger.warn('dsh-superagent throughput alert failed: %s', String(error)) })
       const links: LinkHost = { store, links: this.sourceLinks, commands, sources, lifetime: this.lifetime }
       const link = (trigger: Trigger, signal?: AbortSignal) => sourceLink(links, trigger, signal)
       const environment = (ticket: Ticket) => this.ticketEnvironment(ticket)
@@ -143,7 +159,7 @@ export class Runtime extends Service implements SourceHost {
         feishuPageSize: () => feishuSettings(sources).readPageSize, sourceLink: link }
       const sessions = this.sessions = new Sessions({ context: ctx, store, prompts, effects, health: board.claim('models'), masterId,
         lifetime: this.lifetime,
-        closing: () => this.closing(), environment,
+        closing: () => this.closing(), environment, throughput,
         tools: (agent, ticket) => ticket ? executorTools(this.toolHost, ticket) : mainTools(this.toolHost, agent) }, controlSide)
       const policyChanged: EngineForSettings['policyChanged'] = (from, to, effects) => { this.engine.policyChanged(from, to, effects) }
       this.settings = new Settings({ store, sources, engine: { policyChanged }, health: board, context: ctx, lifetime: this.lifetime, sessions,
@@ -154,7 +170,6 @@ export class Runtime extends Service implements SourceHost {
       this.assessor = new MasterAssessor({ get engine() { return runtime.engine }, commands, get deployment() { return setup.deployment }, effects,
         settings: () => store.settings(), paused: () => this.paused(), threadContext: trigger => sources.threadContext(trigger),
         deliver: (id, text) => sessions.prompt(masterId, id, text, 'steer'), candidateCard: candidate => candidateCard(links, candidate) }, controlSide)
-      const outbox = this.outbox = new Outbox({ store, effects, sources, commands, paused: () => this.paused() }, controlSide)
       const { assessor, executor } = this
       const policy = () => settingsPolicy(store.settings(), sources)
       const engine = this.engine = new Engine({ repo: store, scope: sources, policy, assessor, executor,

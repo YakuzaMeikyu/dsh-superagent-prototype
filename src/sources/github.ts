@@ -61,7 +61,14 @@ export const githubKind: SourceKind<GithubConfig> = {
     return { listened: true, observed: row !== undefined && config[OBSERVED[row]], ...row ? { row } : {} }
   },
   health: ['github'],
-  channel: { send: sendGithub, link: githubLink },
+  channel: {
+    send: sendGithub, link: githubLink,
+    notice: {
+      fields: [{ key: 'number', type: 'text', label: { zh: '目标 Issue 或 PR 编号', en: 'Target Issue or PR number' }, pattern: '[0-9]+' }],
+      check: address => /^[0-9]+$/.test(address.number ?? '') && Number(address.number) > 0 ? undefined : 'Enter a positive Issue or PR number',
+      thread: address => `github:${address.number}`,
+    },
+  },
   threadContext: githubThreadContext,
   // `#12`, `12`, or the page of an Issue or PR, of any repository, names Thread 12.
   find: query => {
