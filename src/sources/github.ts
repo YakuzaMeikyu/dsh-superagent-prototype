@@ -418,16 +418,37 @@ export async function pollTicketPulls(ctx: SourceContext, signal?: AbortSignal, 
     } catch (error) { if (!stopped(ctx, round)) failed(ctx, round, number, error) }
   }
 }
-/** Polls a PR's CI checks; only changes after the first baseline observation become Triggers. */
+/** Polls a PR's CI checks; only changes after the first baseline observation become Triggers. While checks still run, at most one Trigger is sent per five minutes; a settled result is sent at once. */
+const CI_NOTIFY_INTERVAL_MS = 5 * 60_000
 async function pollChecks(ctx: SourceContext, round: Round, number: number, pr: Pull): Promise<void> {
   const snapshot = await pullChecks(ctx.commands.withSignal(round.signal), pr.head.sha, round.tally)
   const fingerprint = key(JSON.stringify(snapshot))
   const previous = ctx.state.get(KV.github.ci(number))
-  if (previous?.fingerprint === fingerprint) return
-  const revision = previous ? previous.revision + 1 : 0
-  if (previous) await ctx.receive(ciTrigger(pr, revision, ciSummary(snapshot, `PR #${number}`, `github/pulls/${number}/checks`)))
-  ctx.state.set(KV.github.ci(number), { fingerprint, revision })
-  ctx.threads.describe(`github:${number}`, { facts: { ci: ciFact(ciCounts(snapshot)) } })
+  const counts = ciCounts(snapshot)
+  const describe = () => ctx.threads.describe(`github:${number}`, { facts: { ci: ciFact(counts) } })
+  if (!previous) {
+    ctx.state.set(KV.github.ci(number), { fingerprint, revision: 0, notifiedFingerprint: fingerprint, notifiedAt: round.started })
+    describe()
+    return
+  }
+  const notified = previous.notifiedFingerprint ?? previous.fingerprint
+  if (fingerprint === notified) {
+    if (previous.fingerprint !== fingerprint || previous.notifiedFingerprint === undefined) {
+      ctx.state.set(KV.github.ci(number), { ...previous, fingerprint, notifiedFingerprint: notified, notifiedAt: previous.notifiedFingerprint === undefined ? round.started : previous.notifiedAt ?? round.started })
+      describe()
+    }
+    return
+  }
+  const total = snapshot.checks.length + (snapshot.statuses?.length ?? 0)
+  const settled = counts.running === 0 && total > 0
+  const last = previous.notifiedAt ? Date.parse(previous.notifiedAt) : NaN
+  const due = total > 0 && (settled || !Number.isFinite(last) || Date.parse(round.started) - last >= CI_NOTIFY_INTERVAL_MS)
+  const revision = due ? previous.revision + 1 : previous.revision
+  if (due) await ctx.receive(ciTrigger(pr, revision, ciSummary(snapshot, `PR #${number}`, `github/pulls/${number}/checks`)))
+  ctx.state.set(KV.github.ci(number), due
+    ? { fingerprint, revision, notifiedFingerprint: fingerprint, notifiedAt: round.started }
+    : { fingerprint, revision, notifiedFingerprint: notified, notifiedAt: previous.notifiedAt ?? round.started })
+  describe()
 }
 function nameThread(ctx: SourceContext, number: number, title: string): void {
   ctx.threads.patch(`github:${number}`, { title })

@@ -66,12 +66,12 @@
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
               sampleOverCapGlobResults: false
-          # A wait for a job ends after 5 s too; the job's end wakes the worker with its result.
+          # A wait for a job runs up to 5 min and yields early to a person's message; the job's end wakes the worker with its result.
           - id: tool-jobs
             name: '@deepseek-ai/dsh-tool-jobs'
             config:
-              waitTimeoutMs: 5000
-              maxWaitTimeoutMs: 5000
+              waitTimeoutMs: 300000
+              maxWaitTimeoutMs: 300000
           - id: skill-filesystem
             name: '@deepseek-ai/dsh-skill-filesystem'
           - id: tool-skill

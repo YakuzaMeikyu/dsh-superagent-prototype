@@ -572,6 +572,46 @@ describe('github source', () => {
     expect(h.store.tickets.get('t9')).toMatchObject({ ended: { outcome: 'merged' } })
     h.store.close()
   })
+  it('waits five minutes between CI Triggers while a PR\'s checks still run, and sends a settled result at once', async () => {
+    const h = host()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-09-09T00:00:00Z'))
+      h.store.tickets.save({ ...openTicket('t9'), ...pulled(9) })
+      const pr = { number: 9, title: 'Fix', state: 'open', html_url: 'https://github.com/acme/widgets/pull/9',
+        user: { login: 'agent-bot' }, head: { sha: 'abc', ref: 'agent/nine', repo: { full_name: 'acme/widgets' } } }
+      const check = (name: string, status: string, conclusion: string | null = null) => ({ name, status, conclusion })
+      const routes: Record<string, unknown> = { notifications: [], 'pulls/9': pr,
+        'commits/abc/check-runs': { check_runs: [check('test', 'in_progress'), check('lint', 'queued')] } }
+      github(h, routes)
+      await pollRound(h)
+      expect(h.receive).not.toHaveBeenCalled()
+      routes['commits/abc/check-runs'] = { check_runs: [check('test', 'completed', 'success'), check('lint', 'queued')] }
+      vi.setSystemTime(new Date('2026-09-09T00:01:00Z'))
+      await pollRound(h)
+      routes['commits/abc/check-runs'] = { check_runs: [check('test', 'completed', 'success'), check('lint', 'in_progress')] }
+      vi.setSystemTime(new Date('2026-09-09T00:02:00Z'))
+      await pollRound(h)
+      expect(h.receive).not.toHaveBeenCalled()
+      expect(h.store.get('github-ci:9')).toMatchObject({ fingerprint: expect.any(String), revision: 0 })
+      vi.setSystemTime(new Date('2026-09-09T00:05:00Z'))
+      await pollRound(h)
+      expect(h.receive.mock.calls.map(([trigger]) => trigger.meta)).toEqual([expect.objectContaining({ ci: true, revision: 1 })])
+      expect(h.receive.mock.calls[0]![0].text.split('\n')[0]).toMatch(/^CI running 1\/2 on PR #9 at abc/)
+      vi.setSystemTime(new Date('2026-09-09T00:06:00Z'))
+      routes['commits/abc/check-runs'] = { check_runs: [check('test', 'completed', 'success'), check('lint', 'completed', 'success')] }
+      await pollRound(h)
+      expect(h.receive.mock.calls.map(([trigger]) => trigger.meta)).toEqual([expect.objectContaining({ ci: true, revision: 1 }),
+        expect.objectContaining({ ci: true, revision: 2 })])
+      expect(h.receive.mock.calls[1]![0].text.split('\n')[0]).toBe('CI passed 2/2 on PR #9 at abc')
+      await pollRound(h)
+      expect(h.receive).toHaveBeenCalledTimes(2)
+      vi.setSystemTime(new Date('2026-09-09T00:20:00Z'))
+      routes['commits/abc/check-runs'] = { check_runs: [] }
+      await pollRound(h)
+      expect(h.receive).toHaveBeenCalledTimes(2)
+    } finally { vi.useRealTimers(); h.store.close() }
+  })
   it('reads each notified Issue alone and reads a failed one again next round, from where it was', async () => {
     const h = host()
     h.store.set('github-since', '2026-09-08T00:00:00.000Z')
