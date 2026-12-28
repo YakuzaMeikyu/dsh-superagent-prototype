@@ -243,7 +243,7 @@ export async function startRuntime(seed?: (store: Store) => void) {
   const services = { agents, llm: { resolveCallConfig: vi.fn(async (value: unknown) => value) }, sessionController: controller,
     modelController, sessionQuery,
     sessionPersistence: persistence,
-    workspaceRegistry: { create: async (cwd: string) => ({ id: cwd }), archivedSessionIds: [] as string[],
+    workspaceRegistry: { create: async (cwd: string) => ({ id: cwd }), archivedSessionIds: [] as string[], list: () => [], delete: vi.fn(async () => false),
       archiveSession: vi.fn(async () => {}), unarchiveSession: vi.fn(async () => {}) },
     permissionPresets: { set: () => {} }, subprocess, webServer,
     jobs: jobs.service, subagents: subagents.service }

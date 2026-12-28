@@ -20,6 +20,9 @@ import { resultRelay } from '../app/notices.ts'
 import type { HealthEntry } from '../infra/health.ts'
 import { cancelled, collectJob, killJobs, runningJobs, stopBackground, stopSubagents, until, untilQuiet } from './background.ts'
 import { claimOwner, ownedTickets, ownerOf } from './worker-pool.ts'
+import { cleanupInactiveWorkspaces, workspaceCleanupDue } from './workspaces.ts'
+import { lock } from 'proper-lockfile'
+import { KV } from '../kv.ts'
 
 const now = (): string => new Date().toISOString()
 /** Returns the worker session ID (`worker-<ticketId>`) for a ticket. */
@@ -600,6 +603,33 @@ export class DshExecutor implements Executor {
   /** Archives worker Sessions of ended Tickets that ended before the retention window; active or unknown Sessions are retried on a later sweep. */
   async archiveEndedSessions(now = Date.now()): Promise<void> {
     await archiveEndedWorkerSessions(this.host.context.workspaceRegistry, this.host.store.tickets.list(), now)
+    await this.cleanupEndedWorkspaces(now)
+  }
+  /**
+   * Removes workspaces of inactive ended Tickets every two days, always after a Session archive sweep; a process skips
+   * while another process holds the workspace-root cleanup lock, leaving its own work for a later sweep. The run time is
+   * kept per process in Store so restarts do not reset the two-day interval.
+   */
+  async cleanupEndedWorkspaces(now = Date.now()): Promise<void> {
+    const key = this.host.machine.role === 'worker' ? this.host.machine.workerId : 'all'
+    const last = this.host.store.get(KV.executor.workspaceCleanup(key))
+    if (!workspaceCleanupDue(last, now)) return
+    const root = executionRoot(this.host.store.settings(), this.host.machine.stateDir)
+    await mkdir(root, { recursive: true })
+    let release: () => Promise<void>
+    try { release = await lock(root, { retries: 0 }) }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException | undefined)?.code === 'ELOCKED') return
+      throw error
+    }
+    try {
+      const current = this.host.store.get(KV.executor.workspaceCleanup(key))
+      if (!workspaceCleanupDue(current, now)) return
+      await cleanupInactiveWorkspaces({ registry: this.host.context.workspaceRegistry, tickets: this.host.store.tickets.list(), now, root })
+      this.host.store.set(KV.executor.workspaceCleanup(key), Date.now())
+    } finally {
+      await release().catch(() => { /* A stale lock is taken over by a later sweep. */ })
+    }
   }
   /** Schedules the periodic archive sweep, each sweep after the previous one finishes. */
   private scheduleArchive(): void {
