@@ -30,6 +30,8 @@ it('defines the worker preset Executor Sessions run under, with a shell that mov
   const rows = await patched()
   expect(rows.map(row => row.id)).toEqual(['dsh-superagent', 'dsh-superagent-github', 'dsh-superagent-feishu', 'dsh-superagent-worker-preset',
     'dsh-superagent-router-preset'])
+  expect(rows.slice(0, 3).map(row => row.name)).toEqual(['@yakuzaryo/dsh-superagent', '@yakuzaryo/dsh-superagent/github-watch',
+    '@yakuzaryo/dsh-superagent/feishu-watch'])
   const preset = presetOf(rows, WORKER_PRESET)
   expect(preset.id).toBe(WORKER_PRESET)
   const plugins = flat(preset.plugins)

@@ -75,12 +75,12 @@ Run this block once, on a machine that has no `superagent` profile yet:
 ```sh
 npm install -g @deepseek-ai/dsh@0.3.0-rc.4
 dsh superagent --from-default-profile web --dump-config > /dev/null
-dsh plugin --profile superagent add dsh-superagent
+dsh plugin --profile superagent add @yakuzaryo/dsh-superagent
 ```
 
 The pinned version above is public; other versions must satisfy `engines.dsh` in `package.json`.
 
-The second command creates `~/.dsh/profiles/superagent` from the DeepSeek Harness Web template, and the third installs this bundle from npm. Set `DSH_HOME` to relocate the default `~/.dsh` directory.
+The second command creates `~/.dsh/profiles/superagent` from the DeepSeek Harness Web template, and the third installs this bundle from npm and adds `@yakuzaryo/dsh-superagent` to `dsh.profile.bundles`. Set `DSH_HOME` to relocate the default `~/.dsh` directory.
 
 To install from a checkout instead, clone this repository, install its dependencies and build it, then link the checkout:
 
@@ -90,7 +90,7 @@ pnpm install && pnpm build
 dsh plugin --profile superagent add "link:$PWD"
 ```
 
-An npm installation also contains `SETUP.md`, `docs/`, `examples/` and `scripts/dsh-superagent` in its package directory (`<DSH_HOME>/profiles/superagent/node_modules/dsh-superagent`); run the procedures below from there or from the checkout. The service script keeps logs and control files under `.artifacts/` beside itself.
+An npm installation also contains `SETUP.md`, `docs/`, `examples/` and `scripts/dsh-superagent` in its package directory (`<DSH_HOME>/profiles/superagent/node_modules/@yakuzaryo/dsh-superagent`); run the procedures below from there or from the checkout. The service script keeps logs and control files under `.artifacts/` beside itself.
 
 Run the profile-creation command only for a new installation. If the profile already exists, that command replaces it and deletes its `cordis.patch.yml`, including machine configuration. Do not use it for upgrades.
 
@@ -111,7 +111,7 @@ After the first start, edit machine limits in **Settings → Deployment** or the
 
 To run Executor Sessions in separate DeepSeek Harness processes, give the control profile `role: control` and run one or more worker profiles with the same `stateDir`, each in its own `DSH_HOME`:
 
-- A worker profile loads the same `dsh-superagent` bundle, prompt and model provider configuration, and credentials as the control profile. It needs its own `webserver.port` (loopback) and its own `DSH_HOME`; do not share a DeepSeek Harness home between processes.
+- A worker profile loads the same `@yakuzaryo/dsh-superagent` bundle, prompt and model provider configuration, and credentials as the control profile. It needs its own `webserver.port` (loopback) and its own `DSH_HOME`; do not share a DeepSeek Harness home between processes.
 - Set `role: worker` and a unique stable `workerId` on each worker's `dsh-superagent` row. Keep the `workerId` when restarting that worker so its Sessions and Tickets stay together. Its `stateDir` must be the control's `stateDir`.
 - Leave `role: all` out of a pool: the control process refuses to start beside fresh workers, and a worker refuses to start without a fresh control heartbeat. Start the control process first.
 - Source watchers and the WeChat plugin inject the `orchestrator` service, which only the control process provides; workers therefore stay out of polling and chat polling even if their profile lists those entries. Workers register the GitHub and Feishu Source kinds themselves for Ticket environment and context.
@@ -261,7 +261,7 @@ From an allowed GitHub account, open an Issue or post a comment containing `@<ag
 
 1. Wait until no Executor is in the middle of a turn.
 2. Back up `<stateDir>/orchestrator.sqlite`.
-3. Run `git pull && pnpm install && pnpm build` in a checkout installation, or `dsh plugin --profile superagent add dsh-superagent@latest` in an npm installation.
+3. Run `git pull && pnpm install && pnpm build` in a checkout installation, or `dsh plugin --profile superagent add @yakuzaryo/dsh-superagent@latest` in an npm installation.
 4. Run `scripts/dsh-superagent restart` and inspect its status.
 
 A restart ends running Assignments and starts replacements with recovery notes. Team text and overridden prompt parts are retained; parts without overrides follow the new defaults. Review parts marked **Default updated** after upgrading.
@@ -274,7 +274,7 @@ This release targets DeepSeek Harness 0.3.x (`engines.dsh: >=0.3.0-rc.4 <0.5.0-0
 
 1. Install Node.js 24.22.3+ or 26.13.1+ and DeepSeek Harness 0.3.0-rc.4 or newer under it, with `pnpm` available to that Node. Update any service unit or launcher that pins the old Node and `dsh` paths.
 2. Wait until no Executor is in the middle of a turn, pause intake, and back up `<stateDir>/orchestrator.sqlite`, the profile directory (both `package.json` and `cordis.patch.yml`), and the Sessions you need to keep.
-3. In the profile, replace the old `dsh-superagent-prototype` package with this `dsh-superagent` package, update `dsh-context` to 0.99.1+ and `dsh-live-compact` to 1.3.0+, declare any local WeChat plugin as a `dependencies` link (`"dsh-superagent-wechat": "link:<path>"`) so an install does not prune it, and remove the retired `@deepseek-ai/dsh-experimental-agent-team-profile` entry from `dsh.profile.bundles`. Then run `dsh plugin --profile superagent install` with the new DeepSeek Harness.
+3. In the profile, replace the old `dsh-superagent-prototype` package with this `@yakuzaryo/dsh-superagent` package, update `dsh-context` to 0.99.1+ and `dsh-live-compact` to 1.3.0+, declare any local WeChat plugin as a `dependencies` link (`"dsh-superagent-wechat": "link:<path>"`) so an install does not prune it, and remove the retired `@deepseek-ai/dsh-experimental-agent-team-profile` entry from `dsh.profile.bundles`. Then run `dsh plugin --profile superagent install` with the new DeepSeek Harness.
 4. Run `scripts/dsh-superagent restart` and inspect its status. The first 0.3 start also removes retired bundles from the profile's `package.json` (Agent Teams is built into `dsh-base` and `dsh-web-app` now). The database schema and JSONL Session format version are unchanged, so existing data opens without migration.
 5. Keep the pre-upgrade backup for rollback: Sessions written under 0.3 can contain event types an older DeepSeek Harness refuses, and the profile manifest has been rewritten. Restore the old Node, DeepSeek Harness, plugin package, profile manifests, and database, and archive or restore Sessions written under 0.3.
 
@@ -290,7 +290,7 @@ Before switching the live installation to DeepSeek Harness 0.3, verify the upgra
 
 Copy the live profile's `cordis.patch.yml` into the test profile, changing `stateDir` and `port`, and copy the live installation's `.credentials.yaml` into the test `DSH_HOME` (or configure the test model provider separately). Do not copy the live state directory or database. Start the test instance directly with `DSH_HOME=<test home> dsh --profile <test profile> --no-open`; do not use `scripts/dsh-superagent`, whose status check cannot authenticate to the DSH 0.3 API. Open the signed launch URL DSH prints, then check:
 
-- `DSH_HOME=<test home> dsh --profile <test profile> --dump-config > /dev/null` prints no `skipping profile bundle "dsh-superagent"` line.
+- `DSH_HOME=<test home> dsh --profile <test profile> --dump-config > /dev/null` prints no `skipping profile bundle "@yakuzaryo/dsh-superagent"` line.
 - The Superagent panel loads, and `/orchestrator/api/models` returns the model catalog in that signed-in browser.
 - Send a message in the main Session (**Open main Session**) and confirm it runs a turn. Then have the test instance create one test Ticket on a test repository (see Try it) and confirm its worker Session is created and runs; **Open Session** opens it.
 
