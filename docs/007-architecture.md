@@ -244,7 +244,7 @@ Validation inherits an omitted base from the saved override, drops removed parts
 
 Each model request binds the Session to the current prompt revision. The revisions it used are stored durably: `promptVersion` identifies the active one and `mayRead` restricts which versions a worker can inspect. Registrations are tracked in one map per agent.
 
-`status` and `promptVersion` serve prompt pages. Saves go through `Prompts.save` and notify the main Session. `modelRetry` exposes model-budget retry state. `Sessions` also forwards managed non-subagent Session events to `ThroughputAlerts` (`src/app/throughput-alerts.ts`), which queues a Channel notice when a step's output throughput stays below the `alerts` threshold. It forwards managed Executor and subagent Session events, and their restored events, to `UsageTracker` (`src/app/usage.ts`), which persists per-Ticket token records by route in the shared Store; views price them with the `pricing` settings and show tokens and cost on Ticket rows and pages, and totals across all Tickets on Overview and across the filtered Tickets on Execution.
+`status` and `promptVersion` serve prompt pages. Saves go through `Prompts.save` and notify the main Session. `modelRetry` exposes model-budget retry state. `Sessions` also forwards managed non-subagent Session events to `ThroughputAlerts` (`src/app/throughput-alerts.ts`), which queues a Channel notice when a step's output throughput stays below the `alerts` threshold. It forwards managed Executor and subagent Session events, and their restored events, to `UsageTracker` (`src/app/usage.ts`), which persists per-Ticket token records by route and DeepSeek billing period (`src/deepseek-pricing.ts`) in the shared Store; views price them with the `pricing` settings in CNY off-peak/peak rates and show tokens and cost on Ticket rows and pages, and totals across all Tickets on Overview and across the filtered Tickets on Execution.
 
 ### Glue
 
@@ -339,7 +339,8 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/delivery.ts` | `AgentDelivery`: delivers a message to a DeepSeek Harness agent once per request id, also across a restored Session |
 | `src/app/retry-health.ts` | `RetryHealth`: which Sessions wait on a model budget retry, for the `models` health entry |
 | `src/app/throughput-alerts.ts` | `ThroughputAlerts`: measures each managed Session step's output throughput from Session events, and queues a Channel notice when it stays below the `alerts` threshold |
-| `src/app/usage.ts` | `UsageTracker`: folds provider-reported token usage of each worker process's Executor and subagent Sessions per Ticket and route into the shared Store, backfills local Sessions, and prices Ticket totals with the configured rates |
+| `src/app/usage.ts` | `UsageTracker`: folds provider-reported token usage of each worker process's Executor and subagent Sessions per Ticket, route and DeepSeek peak/off-peak period into the shared Store, backfills and upgrades local Sessions in the background after readiness, and prices Ticket totals with the configured CNY off-peak/peak rates |
+| `src/deepseek-pricing.ts` | DeepSeek official peak schedule in Beijing time with the Chinese public-holiday snapshot, and the timestamp-to-billing-period classifier used by the usage fold |
 | `src/app/role-models.ts` | Resolves the Eval and Executor models, and seeds a new Session with its role's model |
 | `src/app/assessment.ts` | The MasterAssessor, the assessment schema and the window `orchestrator_eval` answers |
 | `src/app/execution-environment.ts` | The execution environment: its variables, a Ticket's values, the directory root and the lines of the prompt section, which `src/app/prompts.ts` fills into its template |
@@ -394,8 +395,8 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/client/thread.tsx`, `ticket.tsx` | The record pages: a Thread with its timeline, and a Ticket with its authorization, Inputs and Assignments |
 | `src/client/settings.tsx` | The Settings tab: the group navigation and the group on screen |
 | `src/client/alerts.tsx` | The throughput alerts settings: thresholds, cooldown, and the configured Channel and address |
-| `src/client/pricing.tsx` | Token pricing settings: the currency symbol and per-million-token rates per provider/model route |
-| `src/client/usage.tsx` | Token and cost formatting for Ticket rows, and the Ticket page's token usage section |
+| `src/client/pricing.tsx` | Token pricing settings: the currency symbol and per-million-token off-peak and peak rates per provider/model route |
+| `src/client/usage.tsx` | Token and cost formatting for Ticket rows and totals, and the Ticket page's token usage section with the peak/off-peak split |
 | `src/client/settings-kit.tsx` | The building blocks of settings blocks: the settings the stage groups share, `useBlockDraft`, the fields, among them a Source kind's, and the history of saves |
 | `src/client/prompts.tsx` | The Prompts settings: the page owns the view it read and its editor the draft, and the Edit, Full prompt and History tabs render from them; a built-in part's editor shows a changed default and keeps or drops the override |
 | `src/client/prompt-config.ts` | The prompt configuration by section, by the team sections, skill names, built-in parts (`part/<key>`, with `withOverride`) and part headings the prompt views give, and the line diff of the full prompt, as pure functions |
@@ -437,7 +438,8 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/delivery.spec.ts` | `AgentDelivery` |
 | `tests/retry-health.spec.ts`, `tests/role-models.spec.ts` | Model budget retries, and the models of the two roles |
 | `tests/throughput-alerts.spec.ts` | Throughput alerts: the throughput definition, thresholds, consecutive steps, cooldown, settings validation, and Channel delivery through the Outbox |
-| `tests/usage.spec.ts` | Ticket token usage: folding Session events by route, retries and replacements, pricing, Ticket aggregation, seeding, live observation, and startup backfill |
+| `tests/usage.spec.ts` | Ticket token usage: folding Session events by route and DeepSeek period, retries and replacements, CNY peak/off-peak pricing and fallback, Ticket aggregation, legacy records, seeding, live observation, and startup backfill |
+| `tests/deepseek-pricing.spec.ts` | The DeepSeek peak schedule: Beijing-time windows, weekdays, holidays, weekends, and the timestamp-to-period classifier |
 | `tests/runtime.spec.ts` | The whole application on a simulated DeepSeek Harness host, through tools and HTTP |
 | `tests/tools.spec.ts` | The Sessions' tools: what `orchestrator_read` reads for each role, and the shapes and checks of the other main Session tools |
 | `tests/runtime-concurrency.spec.ts` | Work that overlaps: Triggers during a pass, Tickets that change during deliveries and launches |

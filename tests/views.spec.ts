@@ -320,17 +320,28 @@ it('reads each ticket a page\'s follow-ups reached once, and nothing for a messa
   expect([records.tickets.get, records.threads.get].map(read => read.mock.calls.length)).toEqual([0, 0])
 })
 
-it('reports each Ticket token totals, route breakdown and cost from its worker Session records', () => {
+it('reports each Ticket token totals, period and route breakdown and CNY cost from its worker Session records', () => {
   const host = views()
+  const flash = 'deepseek-official/deepseek-flash'
   live('t1')
-  store.set(KV.usage.session('w1', 'worker-t1'), { ticketId: 't1', lastSeq: 2, routes: {
-    'deepseek-official/deepseek-flash': { inputTokens: 1000, outputTokens: 500, cacheReadTokens: 2000, cacheWriteTokens: 0 } } })
+  const offPeak = { inputTokens: 1_000_000, outputTokens: 500_000, cacheReadTokens: 2_000_000, cacheWriteTokens: 0 }
+  const peak = { inputTokens: 100_000, outputTokens: 100_000, cacheReadTokens: 1_000_000, cacheWriteTokens: 0 }
+  store.set(KV.usage.session('w1', 'worker-t1'), { version: 2, ticketId: 't1', lastSeq: 2, routes: {
+    [flash]: { off_peak: offPeak, peak } } })
   const usage = ticketDetail(host, 't1')!.usage!
-  expect(usage.tokens).toEqual({ inputTokens: 1000, outputTokens: 500, cacheReadTokens: 2000, cacheWriteTokens: 0,
-    totalTokens: 3500 })
-  expect(usage.cost).toBeCloseTo((1000 * 0.3 + 500 * 1.2 + 2000 * 0.006) / 1_000_000)
-  expect(usage.currency).toBe('$')
-  expect(usage.routes).toEqual([{ route: 'deepseek-official/deepseek-flash', tokens: usage.tokens, cost: usage.cost }])
+  expect(usage.tokens).toEqual({ inputTokens: 1_100_000, outputTokens: 600_000, cacheReadTokens: 3_000_000,
+    cacheWriteTokens: 0, totalTokens: 4_700_000 })
+  expect(usage.cost).toBeCloseTo((1_000_000 * 1 + 500_000 * 4 + 2_000_000 * 0.02
+    + 100_000 * 2 + 100_000 * 8 + 1_000_000 * 0.04) / 1_000_000)
+  expect(usage.currency).toBe('¥')
+  expect(usage.periods.off_peak.tokens.totalTokens).toBe(3_500_000)
+  expect(usage.periods.off_peak.cost).toBeCloseTo(3.04)
+  expect(usage.periods.peak.tokens.totalTokens).toBe(1_200_000)
+  expect(usage.periods.peak.cost).toBeCloseTo(1.04)
+  expect(usage.routes.map(route => route.route)).toEqual([flash])
+  expect(usage.routes[0]!.tokens).toEqual(usage.tokens)
+  expect(usage.routes[0]!.cost).toBeCloseTo(usage.cost!)
+  expect(usage.routes[0]!.periods).toEqual(usage.periods)
   expect(ticketLine(snapshot(host), store.tickets.get('t1')!).usage).toEqual(usage)
   const overviewTotal = overview(host, {}, 'v', { running: 1, queued: 0 }).usage
   expect(overviewTotal.tokens).toEqual(usage.tokens)
@@ -341,19 +352,19 @@ it('reports each Ticket token totals, route breakdown and cost from its worker S
   // A Ticket whose Sessions reported no usage has no usage summary.
   live('t2')
   expect(ticketDetail(host, 't2')!.usage).toBeUndefined()
+  // Legacy flat Session records are still shown, priced as off-peak until their worker re-seeds them.
   store.set(KV.usage.session('w1', 'worker-t2'), { ticketId: 't2', lastSeq: 1, routes: {
-    'provider-x/model-x': { inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0 } } })
+    'provider-x/model-x': { inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0 } } } as never)
   const mixed = overview(host, {}, 'v', { running: 1, queued: 0 }).usage
-  expect(mixed.tokens.totalTokens).toBe(3620)
+  expect(mixed.tokens.totalTokens).toBe(4_700_120)
   expect(mixed.cost).toBeUndefined()
   expect(mixed.unpriced).toEqual(['provider-x/model-x'])
   // Rates under another provider or model are unpriced until configured, and the Ticket keeps its token totals.
   store.saveSettings(SettingsSchema.parse({ pricing: { currency: '¥', rates: {} } }))
   const repriced = ticketDetail(host, 't1')!.usage!
   expect(repriced.cost).toBeUndefined()
-  expect(repriced.unpriced).toEqual(['deepseek-official/deepseek-flash'])
-  expect(overview(host, {}, 'v', { running: 1, queued: 0 }).usage.unpriced)
-    .toEqual(['deepseek-official/deepseek-flash', 'provider-x/model-x'])
-  expect(repriced.tokens.totalTokens).toBe(3500)
+  expect(repriced.unpriced).toEqual([flash])
+  expect(overview(host, {}, 'v', { running: 1, queued: 0 }).usage.unpriced).toEqual([flash, 'provider-x/model-x'])
+  expect(repriced.tokens.totalTokens).toBe(4_700_000)
   expect(repriced.currency).toBe('¥')
 })

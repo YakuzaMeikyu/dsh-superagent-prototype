@@ -316,12 +316,12 @@ div.dt-preview-head { color: var(--dsw-alias-label-secondary); }
 .dt-table { width: 100%; border-collapse: collapse; font-size: 12px; line-height: 18px; }
 .dt-table th { text-align: left; font-weight: 400; color: var(--dsw-alias-label-caption); padding: 2px 8px 2px 0; }
 .dt-table td { padding: 4px 8px 4px 0; border-top: 0.5px solid var(--dsw-alias-border-l3); vertical-align: top; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
-.dt-pricing-table { table-layout: fixed; }
-.dt-pricing-table td { vertical-align: middle; }
-.dt-pricing-table th, .dt-pricing-table td { padding-right: 6px; }
-.dt-pricing-table .dt-input { display: flex; width: 100%; min-width: 0; }
-.dt-pricing-table th:first-child, .dt-pricing-table td:first-child { width: 42%; }
-.dt-pricing-table th:last-child, .dt-pricing-table td:last-child { width: 36px; }
+.dt-pricing-rates { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.dt-pricing-rate { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 12px; }
+.dt-pricing-rate .dt-input { display: flex; width: 100%; min-width: 0; }
+.dt-pricing-route { display: flex; align-items: center; gap: 8px; }
+.dt-pricing-period { display: grid; grid-template-columns: 44px repeat(4, minmax(0, 1fr)); align-items: center; gap: 8px; }
+.dt-pricing-period-label { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
 @container (max-width: 640px) {
   .dt-settings { grid-template-columns: 1fr; gap: 12px; }
   .dt-settings-nav { position: static; flex-direction: row; flex-wrap: wrap; }

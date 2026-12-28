@@ -248,7 +248,6 @@ export class Runtime extends Service implements SourceHost {
       this.runtimeHealth.set({ ...health('paused', 'setupPending'), at: now() })
       return
     }
-    if (role !== 'control') await this.usage.backfill()
     if (role === 'worker') {
       // Keep the Source kinds for ticket environment and context without starting their watchers.
       this.sources.register(githubKind)
@@ -265,6 +264,7 @@ export class Runtime extends Service implements SourceHost {
       this.effects.start()
       this.poolLoop = setInterval(() => { this.workerTick() }, POOL_TICK_MS)
       this.runtimeHealth.set({ state: 'ready', detail: 'Worker is ready', at: now() })
+      this.backfillUsage()
       return
     }
     const workers = freshWorkers(this.store)
@@ -283,6 +283,12 @@ export class Runtime extends Service implements SourceHost {
     heartbeatControl(this.store, role)
     this.poolLoop = setInterval(() => { this.controlTick(role) }, POOL_TICK_MS)
     this.runtimeHealth.set({ state: 'ready', detail: 'Orchestrator is ready', at: now() })
+    if (role !== 'control') this.backfillUsage()
+  }
+  /** Backfills historical Session usage after readiness without delaying heartbeats or resumed Assignments. */
+  private backfillUsage(): void {
+    if (this.machine.role === 'control') return
+    void this.usage.backfill().catch(error => this.ctx.logger.warn('dsh-superagent usage backfill failed: %s', String(error)))
   }
   /** Refreshes a worker's heartbeat, lets it pick up new effects, and stops local work that the shared Store ended. */
   private workerTick(): void {

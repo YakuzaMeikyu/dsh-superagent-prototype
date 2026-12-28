@@ -225,8 +225,14 @@ it('sends one stop for a double click on Confirm', async () => {
 
 it("shows a Ticket's tokens and cost in its row and its token usage breakdown on the Ticket page", async () => {
   const tokens = { inputTokens: 1000, outputTokens: 500, cacheReadTokens: 2000, cacheWriteTokens: 0, totalTokens: 3500 }
-  const usage = { tokens, cost: 0.001, currency: '¥', unpriced: [],
-    routes: [{ route: 'deepseek-official/deepseek-flash', tokens, cost: 0.001 }] }
+  const periods = {
+    peak: { tokens: { inputTokens: 400, outputTokens: 100, cacheReadTokens: 500, cacheWriteTokens: 0, totalTokens: 1000 },
+      cost: 0.0004 },
+    off_peak: { tokens: { inputTokens: 600, outputTokens: 400, cacheReadTokens: 1500, cacheWriteTokens: 0, totalTokens: 2500 },
+      cost: 0.0006 },
+  }
+  const usage = { tokens, cost: 0.001, currency: '¥', unpriced: [], periods,
+    routes: [{ route: 'deepseek-official/deepseek-flash', tokens, cost: 0.001, periods }] }
   server.tickets.open = [ticketSummary({ usage })]
   server.ticketDetails.t1 = { ...server.ticketDetails.t1!, usage }
   server.ticketsUsage = usage
@@ -235,17 +241,22 @@ it("shows a Ticket's tokens and cost in its row and its token usage breakdown on
   expect(document.querySelector('.dt-ticket-meta .dt-usage')?.textContent).toBe('3.5k tokens · ¥0.0010')
   expect(all('.dt-usage-totals .dt-stat').map(item => item.textContent)).toEqual(['Token 合计3.5k tokens', '费用合计¥0.0010'])
   expect(document.querySelector('.dt-usage-totals')?.textContent).toContain('输入 1.0k · 输出 500 · 缓存读取 2.0k · 缓存写入 0')
+  expect(document.querySelector('.dt-usage-totals')?.textContent).toContain('高峰 1.0k tokens · ¥0.0004 · 低峰 2.5k tokens · ¥0.0006')
   expect(document.querySelector('.dt-ticket-meta .dt-usage')?.getAttribute('title')).toContain('deepseek-official/deepseek-flash')
   await click(all('.dt-open').find(button => button.textContent === '修复回归')!)
   expect(all('.dt-section-title .dt-section-name').map(item => item.textContent)).toContain('Token 消耗')
   expect(document.querySelector('.dt-kv')?.textContent).toContain('3.5k tokens')
+  expect(document.querySelector('.dt-kv')?.textContent).toContain('高峰时段1.0k tokens · ¥0.0004')
+  expect(document.querySelector('.dt-kv')?.textContent).toContain('低峰时段2.5k tokens · ¥0.0006')
   expect(document.querySelector('.dt-kv')?.textContent).toContain('¥0.001')
 })
 
 it('names unpriced routes instead of a cost when a Ticket model has no configured rate', async () => {
   const tokens = { inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 120 }
-  const usage = { tokens, currency: '$', unpriced: ['provider-b/model-b'],
-    routes: [{ route: 'provider-b/model-b', tokens }] }
+  const empty = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0 }
+  const periods = { peak: { tokens: empty }, off_peak: { tokens } }
+  const usage = { tokens, currency: '¥', unpriced: ['provider-b/model-b'], periods,
+    routes: [{ route: 'provider-b/model-b', tokens, periods }] }
   server.tickets.open = [ticketSummary({ usage })]
   server.ticketDetails.t1 = { ...server.ticketDetails.t1!, usage }
   server.ticketsUsage = usage

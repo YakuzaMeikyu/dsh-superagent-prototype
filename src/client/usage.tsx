@@ -1,5 +1,5 @@
-/** Ticket token and cost formatting shared by Ticket rows and the Ticket page. */
-import type { TicketUsageView } from '../app/usage.ts'
+/** Ticket token and cost formatting shared by Ticket rows, totals and the Ticket page. */
+import type { TicketUsageView, UsagePeriodView } from '../app/usage.ts'
 import { usePanel } from './provider.tsx'
 import type { T } from './text.ts'
 import { Hint, KeyValues, Section } from './widgets.tsx'
@@ -23,8 +23,16 @@ export function usageBreakdown(t: T, usage: TicketUsageView): string {
   return t('usageTokenBreakdown', { input: formatTokens(usage.tokens.inputTokens), output: formatTokens(usage.tokens.outputTokens),
     cacheRead: formatTokens(usage.tokens.cacheReadTokens), cacheWrite: formatTokens(usage.tokens.cacheWriteTokens) })
 }
+function periodText(t: T, usage: TicketUsageView, period: UsagePeriodView): string {
+  return `${formatTokens(period.tokens.totalTokens)} tokens · ${formatCost(period.cost, usage.currency) ?? t('usageCostUnpriced')}`
+}
+/** Peak and off-peak token and cost split of a usage view. */
+export function periodBreakdown(t: T, usage: TicketUsageView): string {
+  return t('usagePeriodBreakdown', { peak: periodText(t, usage, usage.periods.peak),
+    offPeak: periodText(t, usage, usage.periods.off_peak) })
+}
 function usageTitle(t: T, usage: TicketUsageView): string {
-  const rows = [usageBreakdown(t, usage)]
+  const rows = [usageBreakdown(t, usage), periodBreakdown(t, usage)]
   for (const route of usage.routes) {
     const cost = formatCost(route.cost, usage.currency)
     rows.push(`${route.route} · ${formatTokens(route.tokens.totalTokens)} tokens · ${cost ?? t('usageCostUnpriced')}`)
@@ -38,7 +46,7 @@ export function UsageTag({ usage }: { usage?: TicketUsageView | undefined }) {
   if (!usage || usage.tokens.totalTokens <= 0) return null
   return <span className="dt-usage" title={usageTitle(t, usage)}>{usageSummary(t, usage)}</span>
 }
-/** Ticket page section with the token totals by bucket, cost, and per-route breakdown. */
+/** Ticket page section with the token totals by bucket, billing period and route, and cost. */
 export function UsageSection({ usage }: { usage?: TicketUsageView | undefined }) {
   const { t } = usePanel()
   if (!usage || usage.tokens.totalTokens <= 0) return null
@@ -50,6 +58,8 @@ export function UsageSection({ usage }: { usage?: TicketUsageView | undefined })
       [t('usageOutputLabel'), formatTokens(usage.tokens.outputTokens)],
       [t('usageCacheReadLabel'), formatTokens(usage.tokens.cacheReadTokens)],
       [t('usageCacheWriteLabel'), formatTokens(usage.tokens.cacheWriteTokens)],
+      [t('usagePeakLabel'), periodText(t, usage, usage.periods.peak)],
+      [t('usageOffPeakLabel'), periodText(t, usage, usage.periods.off_peak)],
       [t('usageCostLabel'), cost],
     ]} />
     {usage.routes.length > 1 && <table className="dt-table">
@@ -77,6 +87,7 @@ export function UsageTotals({ usage }: { usage?: TicketUsageView | undefined }) 
         className="dt-stat-value">{cost}</span></span>
     </div>
     <Hint>{usageBreakdown(t, usage)}</Hint>
+    <Hint>{periodBreakdown(t, usage)}</Hint>
     {usage.unpriced.length > 0 && <Hint>{t('usageUnpricedHint', { routes: usage.unpriced.join(t('listSeparator')) })}</Hint>}
   </div>
 }

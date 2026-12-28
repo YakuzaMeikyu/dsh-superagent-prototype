@@ -18,9 +18,10 @@ it('leads the overview with the pending Tickets, then problems, the last day and
     && [...row.querySelectorAll('.dt-ticket-actions button, .dt-ticket-actions a')].every(action => action.querySelector('svg')))).toBe(true)
   expect(text()).toContain('来源会在每次轮询时自动重试')
   expect(text()).toContain('需要确认按钮颜色')
-  expect(all('.dt-stat').map(stat => stat.textContent)).toEqual(['Token 合计3.5k tokens', '费用合计$0.0010', '到达12', '被过滤2',
+  expect(all('.dt-stat').map(stat => stat.textContent)).toEqual(['Token 合计3.5k tokens', '费用合计¥0.0010', '到达12', '被过滤2',
     '已评估5', '接单或续做1', '执行中2 / 3', '排队0', '等待新触发1'])
   expect(text()).toContain('输入 1.0k · 输出 500 · 缓存读取 2.0k · 缓存写入 0')
+  expect(text()).toContain('高峰 1.0k tokens · ¥0.0004 · 低峰 2.5k tokens · ¥0.0006')
   expect(all('.dt-chip').map(chip => chip.textContent)[0]).toBe('GitHub#42CI 失败1')
   expect(document.querySelector('.dt-chip-problem')?.textContent).toBe('CI 失败1')
   expect(document.querySelector<HTMLAnchorElement>('a.dt-chip-link')?.href).toBe('https://github.com/acme/widgets/pull/42')
@@ -162,16 +163,19 @@ it('says when no Source is on, an Eval is past its deadline or a message keeps f
 
 it('shows the token total with unpriced model routes named instead of a cost', async () => {
   const tokens = { inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 120 }
-  server.overviewUsage = { tokens, currency: '$', unpriced: ['provider-b/model-b'],
-    routes: [{ route: 'provider-b/model-b', tokens }] }
+  const empty = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0 }
+  const periods = { peak: { tokens: empty }, off_peak: { tokens } }
+  server.overviewUsage = { tokens, currency: '¥', unpriced: ['provider-b/model-b'], periods,
+    routes: [{ route: 'provider-b/model-b', tokens, periods }] }
   await mount()
   expect(all('.dt-stat').map(stat => stat.textContent)).toEqual(expect.arrayContaining(['Token 合计120 tokens', '费用合计未定价']))
   expect(text()).toContain('尚未在设置›费用中配置这些模型的价格：provider-b/model-b')
 })
 
 it('says so when no Ticket has recorded token usage yet', async () => {
-  server.overviewUsage = { tokens: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0 },
-    cost: 0, currency: '$', unpriced: [], routes: [] }
+  const empty = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0 }
+  server.overviewUsage = { tokens: empty, cost: 0, currency: '¥', unpriced: [],
+    periods: { peak: { tokens: empty, cost: 0 }, off_peak: { tokens: empty, cost: 0 } }, routes: [] }
   await mount()
   expect(text()).toContain(zh.usageNone)
 })
