@@ -1,5 +1,5 @@
 {
-  "name": "dsh-superagent",
+  "name": "@yakuzaryo/dsh-superagent",
   "author": "DeepSeek Harness Team <team@dsh.dev>",
   "license": "MIT",
   "version": "0.2.0",

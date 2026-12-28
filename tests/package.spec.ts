@@ -20,8 +20,8 @@ interface Manifest {
 const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as Manifest
 
 describe('npm package', () => {
-  it('is publishable under the dsh-superagent name', () => {
-    expect(manifest.name).toBe('dsh-superagent')
+  it('is publishable under the @yakuzaryo/dsh-superagent name', () => {
+    expect(manifest.name).toBe('@yakuzaryo/dsh-superagent')
     expect(manifest.private).not.toBe(true)
     expect(manifest.version).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/)
     expect(manifest.license).toBe('MIT')

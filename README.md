@@ -36,7 +36,7 @@ Read the numbered documents in order; each builds only on the ones before it.
 
 ## Publishing
 
-The package is published to npm as `dsh-superagent` from the `YakuzaMeikyu/dsh-superagent-prototype` repository. To release through the Publish workflow, save an npm token with publish access as the repository secret `NPM_TOKEN`, then push a tag whose name is `v` followed by the `version` in `package.json`. To publish by hand, run `pnpm check && npm publish --access public --registry https://registry.npmjs.org` as a user with publish access to the package.
+The package is published to npm as `@yakuzaryo/dsh-superagent` from the `YakuzaMeikyu/dsh-superagent-prototype` repository. The npm account needs two-factor authentication enabled. To release through the Publish workflow, either configure an npm trusted publisher for this repository and `publish.yml` (`npm trust github @yakuzaryo/dsh-superagent --file publish.yml --repo YakuzaMeikyu/dsh-superagent-prototype --allow-publish`), or save a granular access token with publish access and bypass 2FA as the repository secret `NPM_TOKEN`; then push a tag whose name is `v` followed by the `version` in `package.json`. To publish by hand, run `pnpm check && npm publish --access public --registry https://registry.npmjs.org` as a user with publish access to the package.
 
 ## License
 
