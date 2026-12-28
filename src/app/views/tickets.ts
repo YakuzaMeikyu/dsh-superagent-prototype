@@ -38,7 +38,8 @@ export function ticketList(host: ViewHost, stage: 'open' | TicketStage['stage'],
   const shown = (ticket: Ticket) => stage === 'open' ? liveTicket(ticket) : ticketStage(ticket).stage === stage
   const tickets = (stage === 'ended' ? store.tickets.list() : store.tickets.open()).filter(shown).sort(newestFirst)
   const result = page(tickets, offset, limit)
-  return { ...result, items: result.items.map(ticket => ticketRow(view, ticket)) }
+  return { ...result, usage: view.usageTotal(new Set(tickets.map(ticket => ticket.id))),
+    items: result.items.map(ticket => ticketRow(view, ticket)) }
 }
 export type TicketListView = ReturnType<typeof ticketList>
 export function ticketRow(view: Snapshot, ticket: Ticket) {

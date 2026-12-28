@@ -8,7 +8,7 @@ import { SourceRegistry } from '../src/sources/registry.ts'
 import { feishuKind } from '../src/sources/feishu.ts'
 import { githubKind } from '../src/sources/github.ts'
 import { snapshot, threadSummary, ticketLine, ticketSummary, triggerView } from '../src/app/views/records.ts'
-import { basisFacts, ticketDetail } from '../src/app/views/tickets.ts'
+import { basisFacts, ticketDetail, ticketList } from '../src/app/views/tickets.ts'
 import { threadDetail } from '../src/app/views/threads.ts'
 import { droppedReplies, sourcesStatus } from '../src/app/views/sources.ts'
 import { overview } from '../src/app/views/overview.ts'
@@ -332,14 +332,28 @@ it('reports each Ticket token totals, route breakdown and cost from its worker S
   expect(usage.currency).toBe('$')
   expect(usage.routes).toEqual([{ route: 'deepseek-official/deepseek-flash', tokens: usage.tokens, cost: usage.cost }])
   expect(ticketLine(snapshot(host), store.tickets.get('t1')!).usage).toEqual(usage)
+  const overviewTotal = overview(host, {}, 'v', { running: 1, queued: 0 }).usage
+  expect(overviewTotal.tokens).toEqual(usage.tokens)
+  expect(overviewTotal.cost).toBeCloseTo(usage.cost!)
+  expect(ticketList(host, 'open', 0, 20).usage).toEqual(overviewTotal)
+  // A filter with no Ticket of its own sums to nothing.
+  expect(ticketList(host, 'ended', 0, 20).usage.tokens.totalTokens).toBe(0)
   // A Ticket whose Sessions reported no usage has no usage summary.
   live('t2')
   expect(ticketDetail(host, 't2')!.usage).toBeUndefined()
+  store.set(KV.usage.session('w1', 'worker-t2'), { ticketId: 't2', lastSeq: 1, routes: {
+    'provider-x/model-x': { inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0 } } })
+  const mixed = overview(host, {}, 'v', { running: 1, queued: 0 }).usage
+  expect(mixed.tokens.totalTokens).toBe(3620)
+  expect(mixed.cost).toBeUndefined()
+  expect(mixed.unpriced).toEqual(['provider-x/model-x'])
   // Rates under another provider or model are unpriced until configured, and the Ticket keeps its token totals.
   store.saveSettings(SettingsSchema.parse({ pricing: { currency: '¥', rates: {} } }))
   const repriced = ticketDetail(host, 't1')!.usage!
   expect(repriced.cost).toBeUndefined()
   expect(repriced.unpriced).toEqual(['deepseek-official/deepseek-flash'])
+  expect(overview(host, {}, 'v', { running: 1, queued: 0 }).usage.unpriced)
+    .toEqual(['deepseek-official/deepseek-flash', 'provider-x/model-x'])
   expect(repriced.tokens.totalTokens).toBe(3500)
   expect(repriced.currency).toBe('¥')
 })

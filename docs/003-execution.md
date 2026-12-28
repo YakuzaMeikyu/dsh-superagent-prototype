@@ -80,7 +80,7 @@ The notice names the Session (`worker-<ticket id>` or the main Session id), its 
 
 Each worker process watches the durable `session/event` stream of the Executor Sessions it runs, and of their subagents, and folds each provider-reported token bucket under the route (`provider/model`) that requested it into the shared Store. The fold mirrors DeepSeek Harness's token-usage projection: a retried step replaces its earlier bucket unless a retry has started, failed attempts keep the tokens they consumed, and a restored Session is re-seeded from its own events before live events continue, so a restart never double counts. At startup a worker also backfills local Sessions that predate usage tracking. Records are keyed by worker id and Session id, so workers share one state directory without colliding; the main Session is not attributed to a Ticket.
 
-The `pricing` settings hold the currency symbol and prices per million tokens for each provider/model route. Views aggregate a Ticket's records, compute cost, and list routes without a configured rate; with any unpriced route the Ticket shows its token total and names those routes instead of a cost. Subagent Sessions count toward the Ticket that spawned them.
+The `pricing` settings hold the currency symbol and prices per million tokens for each provider/model route. Views aggregate a Ticket's records, compute cost, and list routes without a configured rate; with any unpriced route the Ticket shows its token total and names those routes instead of a cost. Overview sums all Tickets with recorded usage and the Execution Ticket list sums the Tickets matching the current filter, while keeping each Ticket's own itemized total. Subagent Sessions count toward the Ticket that spawned them.
 
 ### Execution variables
 

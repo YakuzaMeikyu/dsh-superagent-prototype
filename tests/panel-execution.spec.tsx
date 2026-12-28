@@ -229,9 +229,12 @@ it("shows a Ticket's tokens and cost in its row and its token usage breakdown on
     routes: [{ route: 'deepseek-official/deepseek-flash', tokens, cost: 0.001 }] }
   server.tickets.open = [ticketSummary({ usage })]
   server.ticketDetails.t1 = { ...server.ticketDetails.t1!, usage }
+  server.ticketsUsage = usage
   await mount()
   await click(zh['tab.execution'])
   expect(document.querySelector('.dt-ticket-meta .dt-usage')?.textContent).toBe('3.5k tokens · ¥0.0010')
+  expect(all('.dt-usage-totals .dt-stat').map(item => item.textContent)).toEqual(['Token 合计3.5k tokens', '费用合计¥0.0010'])
+  expect(document.querySelector('.dt-usage-totals')?.textContent).toContain('输入 1.0k · 输出 500 · 缓存读取 2.0k · 缓存写入 0')
   expect(document.querySelector('.dt-ticket-meta .dt-usage')?.getAttribute('title')).toContain('deepseek-official/deepseek-flash')
   await click(all('.dt-open').find(button => button.textContent === '修复回归')!)
   expect(all('.dt-section-title .dt-section-name').map(item => item.textContent)).toContain('Token 消耗')
@@ -245,9 +248,11 @@ it('names unpriced routes instead of a cost when a Ticket model has no configure
     routes: [{ route: 'provider-b/model-b', tokens }] }
   server.tickets.open = [ticketSummary({ usage })]
   server.ticketDetails.t1 = { ...server.ticketDetails.t1!, usage }
+  server.ticketsUsage = usage
   await mount()
   await click(zh['tab.execution'])
   expect(document.querySelector('.dt-ticket-meta .dt-usage')?.textContent).toBe('120 tokens · 未定价')
+  expect(document.querySelector('.dt-usage-totals')?.textContent).toContain('费用合计未定价')
   await click(all('.dt-open').find(button => button.textContent === '修复回归')!)
   expect(text()).toContain('尚未在设置›费用中配置这些模型的价格：provider-b/model-b')
 })
