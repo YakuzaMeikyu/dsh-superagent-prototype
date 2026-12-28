@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { Store } from '../src/app/store.ts'
-import { UsageTracker, bucketsOf, costOf, foldUsageEvent, pricedUsage, ticketUsage, type UsageEvent,
+import { UsageTracker, bucketsOf, costOf, foldUsageEvent, pricedUsage, sumUsage, ticketUsage, type UsageEvent,
   type UsageState } from '../src/app/usage.ts'
 import { KV } from '../src/kv.ts'
 import { PricingConfigSchema } from '../src/policy.ts'
@@ -168,4 +168,25 @@ it('backfills recorded work only for Sessions without a record, following subage
       readSession: async () => { throw new Error('read failed') } } } as never })
   await expect(failing.backfill()).resolves.toBeUndefined()
   await expect(new UsageTracker({ store, workerId: 'w3', context: undefined }).backfill()).resolves.toBeUndefined()
+})
+
+it('sums several Ticket usage views into a total and keeps unpriced routes visible', () => {
+  const pricing = PricingConfigSchema.parse({})
+  const flash = 'deepseek-official/deepseek-flash'
+  const first = pricedUsage({ [flash]: { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } }, pricing)
+  const second = pricedUsage({ [flash]: { inputTokens: 0, outputTokens: 500_000, cacheReadTokens: 2_000_000, cacheWriteTokens: 0 } }, pricing)
+  const total = sumUsage([first, second], pricing)
+  expect(total.tokens).toEqual({ inputTokens: 1_000_000, outputTokens: 500_000, cacheReadTokens: 2_000_000, cacheWriteTokens: 0,
+    totalTokens: 3_500_000 })
+  expect(total.cost).toBeCloseTo((1_000_000 * 0.3 + 500_000 * 1.2 + 2_000_000 * 0.006) / 1_000_000)
+  expect(total.currency).toBe('$')
+  expect(total.routes.map(route => route.route)).toEqual([flash])
+  const unpriced = pricedUsage({ 'provider-x/model-x': { inputTokens: 10, outputTokens: 5, cacheReadTokens: 0,
+    cacheWriteTokens: 0 } }, pricing)
+  const mixed = sumUsage([first, unpriced], pricing)
+  expect(mixed.cost).toBeUndefined()
+  expect(mixed.unpriced).toEqual(['provider-x/model-x'])
+  expect(mixed.tokens.totalTokens).toBe(1_000_015)
+  expect(sumUsage([], pricing)).toEqual({ tokens: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
+    totalTokens: 0 }, cost: 0, currency: '$', unpriced: [], routes: [] })
 })

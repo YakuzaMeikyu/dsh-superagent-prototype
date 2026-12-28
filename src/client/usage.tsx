@@ -5,6 +5,7 @@ import type { T } from './text.ts'
 import { Hint, KeyValues, Section } from './widgets.tsx'
 
 export const formatTokens = (count: number): string => {
+  if (count >= 1_000_000_000) return `${(count / 1_000_000_000).toFixed(count >= 10_000_000_000 ? 0 : 2)}B`
   if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(count >= 10_000_000 ? 0 : 2)}M`
   if (count >= 1_000) return `${(count / 1_000).toFixed(count >= 100_000 ? 0 : 1)}k`
   return String(count)
@@ -17,10 +18,13 @@ export function usageSummary(t: T, usage: TicketUsageView): string {
   const cost = formatCost(usage.cost, usage.currency)
   return cost ? `${tokens} · ${cost}` : `${tokens} · ${t('usageCostUnpriced')}`
 }
+/** Input, output, and cache buckets of a usage view, in the panel's words. */
+export function usageBreakdown(t: T, usage: TicketUsageView): string {
+  return t('usageTokenBreakdown', { input: formatTokens(usage.tokens.inputTokens), output: formatTokens(usage.tokens.outputTokens),
+    cacheRead: formatTokens(usage.tokens.cacheReadTokens), cacheWrite: formatTokens(usage.tokens.cacheWriteTokens) })
+}
 function usageTitle(t: T, usage: TicketUsageView): string {
-  const rows = [t('usageTokenBreakdown', { input: formatTokens(usage.tokens.inputTokens),
-    output: formatTokens(usage.tokens.outputTokens), cacheRead: formatTokens(usage.tokens.cacheReadTokens),
-    cacheWrite: formatTokens(usage.tokens.cacheWriteTokens) })]
+  const rows = [usageBreakdown(t, usage)]
   for (const route of usage.routes) {
     const cost = formatCost(route.cost, usage.currency)
     rows.push(`${route.route} · ${formatTokens(route.tokens.totalTokens)} tokens · ${cost ?? t('usageCostUnpriced')}`)
@@ -58,4 +62,21 @@ export function UsageSection({ usage }: { usage?: TicketUsageView | undefined })
     </table>}
     {usage.unpriced.length > 0 && <Hint>{t('usageUnpricedHint', { routes: usage.unpriced.join(t('listSeparator')) })}</Hint>}
   </Section>
+}
+
+/** Summed token and cost totals for all Tickets with usage, or for the current Ticket list filter; renders nothing at zero. */
+export function UsageTotals({ usage }: { usage?: TicketUsageView | undefined }) {
+  const { t } = usePanel()
+  if (!usage || usage.tokens.totalTokens <= 0) return null
+  const cost = formatCost(usage.cost, usage.currency) ?? t('usageCostUnpriced')
+  return <div className="dt-usage-totals">
+    <div className="dt-stats">
+      <span className="dt-stat"><span className="dt-stat-label">{t('usageTotalTokens')}</span><span
+        className="dt-stat-value">{formatTokens(usage.tokens.totalTokens)} tokens</span></span>
+      <span className="dt-stat"><span className="dt-stat-label">{t('usageTotalCost')}</span><span
+        className="dt-stat-value">{cost}</span></span>
+    </div>
+    <Hint>{usageBreakdown(t, usage)}</Hint>
+    {usage.unpriced.length > 0 && <Hint>{t('usageUnpricedHint', { routes: usage.unpriced.join(t('listSeparator')) })}</Hint>}
+  </div>
 }

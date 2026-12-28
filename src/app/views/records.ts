@@ -7,7 +7,7 @@ import type { ChannelLink, Localized } from '../../sources/kind.ts'
 import type { SourceRegistry } from '../../sources/registry.ts'
 import { workerSessionId } from '../../executor/dsh.ts'
 import type { Store } from '../store.ts'
-import { ticketUsage, type TicketUsageView } from '../usage.ts'
+import { sumUsage, ticketUsage, type TicketUsageView } from '../usage.ts'
 import { attribute, markdown, plain, preview, readable } from './text.ts'
 
 export type LinkTarget = (channel: ChannelRef) => ChannelLink
@@ -45,6 +45,8 @@ export interface Snapshot extends ViewHost {
   owners: Owners
   /** Token totals and cost of one Ticket, or undefined when none of its Sessions reported usage. */
   usage(ticketId: string): TicketUsageView | undefined
+  /** Summed token totals and cost of the given Tickets; all Tickets with recorded usage when omitted. */
+  usageTotal(ticketIds?: ReadonlySet<string>): TicketUsageView
 }
 export function snapshot(host: ViewHost): Snapshot {
   const { store, sources } = host
@@ -68,11 +70,11 @@ export function snapshot(host: ViewHost): Snapshot {
     return { source, id, name: unnamed ? human === false ? unnamed.bot : unnamed.person : named(id) }
   }
   let usageByTicket: Map<string, TicketUsageView> | undefined
-  const usage = (ticketId: string) => {
-    usageByTicket ??= ticketUsage(store, settings.pricing)
-    return usageByTicket.get(ticketId)
-  }
-  return { ...host, threadsOf, rule: id => ({ id, name: rules.get(id) ?? id }), actor, owners: ownersOf(store), usage }
+  const loadedUsage = () => (usageByTicket ??= ticketUsage(store, settings.pricing))
+  const usage = (ticketId: string) => loadedUsage().get(ticketId)
+  const usageTotal = (ticketIds?: ReadonlySet<string>) => sumUsage([...loadedUsage()].flatMap(([id, view]) =>
+    ticketIds === undefined || ticketIds.has(id) ? [view] : []), settings.pricing)
+  return { ...host, threadsOf, rule: id => ({ id, name: rules.get(id) ?? id }), actor, owners: ownersOf(store), usage, usageTotal }
 }
 
 /**

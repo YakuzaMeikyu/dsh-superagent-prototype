@@ -142,6 +142,14 @@ export function ticketUsage(store: Pick<Store, 'keys' | 'get'>, pricing: Pricing
   return new Map([...byTicket].map(([ticketId, routes]) => [ticketId, pricedUsage(routes, pricing)] as const)
     .filter(([, view]) => view.tokens.totalTokens > 0))
 }
+/** Sum the routes of several priced Ticket views into one total, priced with the current settings. */
+export function sumUsage(views: Iterable<TicketUsageView>, pricing: PricingConfig): TicketUsageView {
+  const routes: Record<string, TokenBuckets> = {}
+  for (const view of views) for (const route of view.routes) {
+    routes[route.route] = addBuckets(routes[route.route] ?? zeroBuckets(), route.tokens)
+  }
+  return pricedUsage(routes, pricing)
+}
 /** Host dependencies of the worker-side usage tracker. */
 export interface UsageTrackerHost {
   readonly store: Pick<Store, 'get' | 'set' | 'tickets'>

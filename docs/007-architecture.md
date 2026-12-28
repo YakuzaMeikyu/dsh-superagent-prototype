@@ -244,7 +244,7 @@ Validation inherits an omitted base from the saved override, drops removed parts
 
 Each model request binds the Session to the current prompt revision. The revisions it used are stored durably: `promptVersion` identifies the active one and `mayRead` restricts which versions a worker can inspect. Registrations are tracked in one map per agent.
 
-`status` and `promptVersion` serve prompt pages. Saves go through `Prompts.save` and notify the main Session. `modelRetry` exposes model-budget retry state. `Sessions` also forwards managed non-subagent Session events to `ThroughputAlerts` (`src/app/throughput-alerts.ts`), which queues a Channel notice when a step's output throughput stays below the `alerts` threshold. It forwards managed Executor and subagent Session events, and their restored events, to `UsageTracker` (`src/app/usage.ts`), which persists per-Ticket token records by route in the shared Store; views price them with the `pricing` settings and show tokens and cost on Ticket rows and pages.
+`status` and `promptVersion` serve prompt pages. Saves go through `Prompts.save` and notify the main Session. `modelRetry` exposes model-budget retry state. `Sessions` also forwards managed non-subagent Session events to `ThroughputAlerts` (`src/app/throughput-alerts.ts`), which queues a Channel notice when a step's output throughput stays below the `alerts` threshold. It forwards managed Executor and subagent Session events, and their restored events, to `UsageTracker` (`src/app/usage.ts`), which persists per-Ticket token records by route in the shared Store; views price them with the `pricing` settings and show tokens and cost on Ticket rows and pages, and totals across all Tickets on Overview and across the filtered Tickets on Execution.
 
 ### Glue
 

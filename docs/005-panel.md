@@ -16,11 +16,11 @@ The tabs follow the workflow: **Overview**, **Source**, **Trigger**, **Eval**, *
 
 | Tab | Shows |
 | --- | --- |
-| Overview | Tickets needing action, system problems, activity counts for the last 24 hours, and Executor load. Each block links to its detailed page |
+| Overview | Tickets needing action, total Token usage and cost of all Tickets with the input, output and cache breakdown, system problems, activity counts for the last 24 hours, and Executor load. Each block links to its detailed page |
 | Source | Source state, setup problems and non-zero counts. Filtered Triggers and dropped messages cover the same 24-hour window as Overview |
 | Trigger | Threads filtered by Subscribed, Evaluating, New Triggers in 24 h, or All Threads. Each Thread shows its Triggers newest first, Decisions and Subscriptions |
 | Eval | Decisions with their reason and matched rules |
-| Execution | Executor state, Pause processing, and Tickets filtered by Open, Pending, Working, Waiting for a Trigger or Ended. Each Ticket with recorded usage shows its tokens and estimated cost; details show actions, authorization, token usage, waiting Inputs, Subscriptions and Assignments |
+| Execution | Executor state, Pause processing, a total of the filtered Tickets' tokens and cost, and Tickets filtered by Open, Pending, Working, Waiting for a Trigger or Ended. Each Ticket with recorded usage shows its tokens and estimated cost; details show actions, authorization, token usage, waiting Inputs, Subscriptions and Assignments |
 | Settings | Sources, Eval, Execution, Pricing, Alerts, Prompts and Deployment. Each group includes its save history |
 
 ### Reading individual records
@@ -31,7 +31,7 @@ A human follow-up still owned by an Executor is marked **Delivered to Ticket**, 
 
 Ticket details show the originating Trigger, Decision and reason, scope and Policy version. Assignments and secondary details are folded below the immediate actions. **Retry** is available for failed Input delivery or a Ticket waiting for a person after a blocked or failed Report. Ended Tickets show outcomes such as **Pull request merged** or **Stopped by a person**.
 
-Ticket rows and pages show the tokens its Executor and subagent Sessions consumed, broken down into input, output, cache read and cache write, and the estimated cost under the configured rates. A Ticket with any unpriced model route shows its token count and names the unpriced routes instead of a cost. The Overview's Executor block shows how many Tickets are running out of the concurrency limit, and the Execution status repeats the running and queued counts.
+Ticket rows and pages show the tokens its Executor and subagent Sessions consumed, broken down into input, output, cache read and cache write, and the estimated cost under the configured rates. Overview totals all Tickets with recorded usage and the Execution status totals the Tickets matching the current filter; each block names unpriced routes instead of a cost when any route lacks a rate. A Ticket with any unpriced model route shows its token count and names the unpriced routes instead of a cost. The Overview's Executor block shows how many Tickets are running out of the concurrency limit, and the Execution status repeats the running and queued counts.
 
 ## Settings groups
 
