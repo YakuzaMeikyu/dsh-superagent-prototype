@@ -78,8 +78,9 @@ export const droppedReply = (id: string, hoursAgo: number, source: 'feishu' | 'g
   ...thread === false ? {} : { thread: source === 'feishu' ? 'feishu:oc_1:om_root' : 'github:42' },
 })
 const dayAgo = () => new Date(Date.now() - 86_400_000).toISOString()
-const zeroUsage = (): TicketUsageView => ({ tokens: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
-  totalTokens: 0 }, cost: 0, currency: '$', unpriced: [], routes: [] })
+const zeroTokens = () => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0 })
+const zeroUsage = (): TicketUsageView => ({ tokens: zeroTokens(), cost: 0, currency: '¥', unpriced: [],
+  periods: { peak: { tokens: zeroTokens(), cost: 0 }, off_peak: { tokens: zeroTokens(), cost: 0 } }, routes: [] })
 export const problemOf = (code: SetupCode, values: Record<string, string> = {}) => new SetupError(code, values).problem
 // The kinds' configurations differ, and the fake reads them only as the records the views carry.
 const KINDS = [feishuKind, githubKind] as unknown as SourceKind[]
@@ -259,8 +260,14 @@ function initial(): PanelServer {
     health: {}, down: false, pending: 0, opened: [], requests: [], misuse: [], queued: new Set(), dropped: [], failing: [],
     overviewUsage: (() => {
       const tokens = { inputTokens: 1000, outputTokens: 500, cacheReadTokens: 2000, cacheWriteTokens: 0, totalTokens: 3500 }
-      return { tokens, cost: 0.001, currency: '$', unpriced: [],
-        routes: [{ route: 'deepseek-official/deepseek-flash', tokens, cost: 0.001 }] }
+      const periods = {
+        peak: { tokens: { inputTokens: 400, outputTokens: 100, cacheReadTokens: 500, cacheWriteTokens: 0, totalTokens: 1000 },
+          cost: 0.0004 },
+        off_peak: { tokens: { inputTokens: 600, outputTokens: 400, cacheReadTokens: 1500, cacheWriteTokens: 0, totalTokens: 2500 },
+          cost: 0.0006 },
+      }
+      return { tokens, cost: 0.001, currency: '¥', unpriced: [], periods,
+        routes: [{ route: 'deepseek-official/deepseek-flash', tokens, cost: 0.001, periods }] }
     })(),
     setup: { machine: MACHINE, problem: null, feishuProblem: null,
       accounts: { repository: 'acme/widgets', agent: 'agent-bot', feishu: { appId: 'cli_bot', brand: 'feishu', botId: 'ou_bot',

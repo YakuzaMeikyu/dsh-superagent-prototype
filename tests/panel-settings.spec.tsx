@@ -146,19 +146,21 @@ it('lists the settings groups stages first, opens each stage\'s group from its s
   expect(document.querySelector('.dt-settings-link[aria-current="page"]')?.textContent).toBe(zh['promptPart.runtime/work'])
 })
 
-it('edits the token pricing currency and per-model rates and saves them as the pricing block', async () => {
+it('edits the token pricing currency and per-model off-peak/peak rates and saves them as the pricing block', async () => {
   await mount()
   await click(tab(zh['tab.settings']))
   await click(find(zh['settingsGroup.pricing'], '.dt-settings-link'))
-  expect(field<HTMLInputElement>(zh.pricingCurrency).value).toBe('$')
-  await type(field<HTMLInputElement>(zh.pricingCurrency), '¥')
-  const rows = all('.dt-pricing-table tbody tr')
+  expect(field<HTMLInputElement>(zh.pricingCurrency).value).toBe('¥')
+  const rows = all('.dt-pricing-rate')
   expect(rows).toHaveLength(2)
   const first = rows[0]!.querySelectorAll('input')
-  expect(first[0]!.value).toBe('deepseek-official/deepseek-flash')
-  await type(first[1] as HTMLInputElement, '0.5')
+  expect([...first].map(input => input.value)).toEqual(['deepseek-official/deepseek-flash', '1', '4', '0.02', '0',
+    '2', '8', '0.04', '0'])
+  await type(first[1] as HTMLInputElement, '1.5')
+  await type(first[6] as HTMLInputElement, '9')
   await click(zh.pricingAddRate)
-  const added = all('.dt-pricing-table tbody tr')[2]!.querySelectorAll('input')
+  const added = all('.dt-pricing-rate')[2]!.querySelectorAll('input')
+  expect([...added].map(input => input.value)).toEqual(['', '0', '0', '0', '0', '', '', '', ''])
   await type(added[0] as HTMLInputElement, 'provider-a/model-a')
   await type(added[1] as HTMLInputElement, '1')
   await type(added[2] as HTMLInputElement, '2')
@@ -166,7 +168,9 @@ it('edits the token pricing currency and per-model rates and saves them as the p
   await click(zh.save)
   expect(server.requests.filter(request => request.method === 'PUT').map(request => request.path)).toEqual(['settings/pricing'])
   expect(server.settings.pricing).toEqual({ currency: '¥', rates: {
-    'deepseek-official/deepseek-flash': { input: 0.5, output: 1.2, cacheRead: 0.006, cacheWrite: 0 },
-    'deepseek-official/deepseek-v4-pro': { input: 1.32, output: 3.96, cacheRead: 0.044, cacheWrite: 0 },
+    'deepseek-official/deepseek-flash': { input: 1.5, output: 4, cacheRead: 0.02, cacheWrite: 0,
+      peakInput: 2, peakOutput: 9, peakCacheRead: 0.04, peakCacheWrite: 0 },
+    'deepseek-official/deepseek-v4-pro': { input: 4.5, output: 13.5, cacheRead: 0.15, cacheWrite: 0,
+      peakInput: 9, peakOutput: 27, peakCacheRead: 0.3, peakCacheWrite: 0 },
     'provider-a/model-a': { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0 } } })
 })

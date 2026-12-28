@@ -108,23 +108,32 @@ export const AlertConfigSchema = z.object({
   channel: AlertChannelSchema.nullable().default(null),
 }).strict()
 export type AlertConfig = z.infer<typeof AlertConfigSchema>
-/** Price of one model route in currency units per million tokens; cache traffic is priced separately. */
+/**
+ * Price of one model route in currency units per million tokens; cache traffic is priced separately.
+ * Off-peak prices are the base fields; peak fields apply during DeepSeek peak hours and fall back to the base field when omitted.
+ */
 export const TokenPriceSchema = z.object({
   input: z.number().finite().min(LIMITS.pricePerMillion.min).max(LIMITS.pricePerMillion.max),
   output: z.number().finite().min(LIMITS.pricePerMillion.min).max(LIMITS.pricePerMillion.max),
   cacheRead: z.number().finite().min(LIMITS.pricePerMillion.min).max(LIMITS.pricePerMillion.max).default(0),
   cacheWrite: z.number().finite().min(LIMITS.pricePerMillion.min).max(LIMITS.pricePerMillion.max).default(0),
+  peakInput: z.number().finite().min(LIMITS.pricePerMillion.min).max(LIMITS.pricePerMillion.max).nullable().optional(),
+  peakOutput: z.number().finite().min(LIMITS.pricePerMillion.min).max(LIMITS.pricePerMillion.max).nullable().optional(),
+  peakCacheRead: z.number().finite().min(LIMITS.pricePerMillion.min).max(LIMITS.pricePerMillion.max).nullable().optional(),
+  peakCacheWrite: z.number().finite().min(LIMITS.pricePerMillion.min).max(LIMITS.pricePerMillion.max).nullable().optional(),
 }).strict()
 export type TokenPrice = z.infer<typeof TokenPriceSchema>
-/** Reference rates for the official DeepSeek routes, in USD per million tokens; operators edit them to match their bills. */
+/** DeepSeek official CNY list prices per million tokens (off-peak base, peak double); operators edit them to match their bills. */
 export const DEFAULT_PRICING_RATES: Readonly<Record<string, TokenPrice>> = {
-  'deepseek-official/deepseek-flash': { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0 },
-  'deepseek-official/deepseek-v4-pro': { input: 1.32, output: 3.96, cacheRead: 0.044, cacheWrite: 0 },
+  'deepseek-official/deepseek-flash': { input: 1, output: 4, cacheRead: 0.02, cacheWrite: 0,
+    peakInput: 2, peakOutput: 8, peakCacheRead: 0.04, peakCacheWrite: 0 },
+  'deepseek-official/deepseek-v4-pro': { input: 4.5, output: 13.5, cacheRead: 0.15, cacheWrite: 0,
+    peakInput: 9, peakOutput: 27, peakCacheRead: 0.3, peakCacheWrite: 0 },
 }
 const PricingKeySchema = z.string().trim().min(3).max(200).regex(/^[^/\s]+\/\S+$/, 'Use provider/model')
-/** Token prices per provider/model route and the currency symbol shown with computed costs. */
+/** Token prices per provider/model route (off-peak base plus optional peak rates) and the currency symbol shown with computed costs. */
 export const PricingConfigSchema = z.object({
-  currency: z.string().trim().min(1).max(LIMITS.currencySymbol).default('$'),
+  currency: z.string().trim().min(1).max(LIMITS.currencySymbol).default('¥'),
   rates: z.record(PricingKeySchema, TokenPriceSchema).default(() => ({ ...DEFAULT_PRICING_RATES })),
 }).strict()
 export type PricingConfig = z.infer<typeof PricingConfigSchema>

@@ -487,14 +487,22 @@ describe('bots and events without a sender', () => {
   })
 })
 
-it('defaults token pricing to the official DeepSeek reference rates and rejects invalid rates or currency symbols', () => {
+it('defaults token pricing to DeepSeek CNY peak/off-peak rates and rejects invalid rates or currency symbols', () => {
   const defaults = SettingsSchema.parse({}).pricing
-  expect(defaults.currency).toBe('$')
-  expect(defaults.rates['deepseek-official/deepseek-flash']).toEqual({ input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0 })
-  expect(defaults.rates['deepseek-official/deepseek-v4-pro']).toEqual({ input: 1.32, output: 3.96, cacheRead: 0.044, cacheWrite: 0 })
-  const custom = SettingsSchema.parse({ pricing: { currency: '¥', rates: { 'provider-a/model-a': { input: 1, output: 2 } } } })
-  expect(custom.pricing).toEqual({ currency: '¥', rates: { 'provider-a/model-a': { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } } })
+  expect(defaults.currency).toBe('¥')
+  expect(defaults.rates['deepseek-official/deepseek-flash']).toEqual({ input: 1, output: 4, cacheRead: 0.02, cacheWrite: 0,
+    peakInput: 2, peakOutput: 8, peakCacheRead: 0.04, peakCacheWrite: 0 })
+  expect(defaults.rates['deepseek-official/deepseek-v4-pro']).toEqual({ input: 4.5, output: 13.5, cacheRead: 0.15, cacheWrite: 0,
+    peakInput: 9, peakOutput: 27, peakCacheRead: 0.3, peakCacheWrite: 0 })
+  const custom = SettingsSchema.parse({ pricing: { currency: '¥', rates: { 'provider-a/model-a': { input: 1, output: 2,
+    peakOutput: 4 } } } })
+  expect(custom.pricing).toEqual({ currency: '¥', rates: { 'provider-a/model-a': { input: 1, output: 2, cacheRead: 0, cacheWrite: 0,
+    peakOutput: 4 } } })
+  expect(SettingsSchema.parse({ pricing: { rates: { 'provider-a/model-a': { input: 1, output: 2, peakInput: null } } } })
+    .pricing.rates['provider-a/model-a']?.peakInput).toBeNull()
   expect(() => SettingsSchema.parse({ pricing: { rates: { 'provider-a/model-a': { input: -1, output: 2 } } } })).toThrow()
+  expect(() => SettingsSchema.parse({ pricing: { rates: { 'provider-a/model-a': { input: 1, output: 2, peakOutput: -2 } } } })).toThrow()
+  expect(() => SettingsSchema.parse({ pricing: { rates: { 'provider-a/model-a': { input: 1, output: 2, peakOutput: Number.NaN } } } })).toThrow()
   expect(() => SettingsSchema.parse({ pricing: { rates: { 'no-slash': { input: 1, output: 2 } } } })).toThrow()
   expect(() => SettingsSchema.parse({ pricing: { currency: 'x'.repeat(17) } })).toThrow()
 })
