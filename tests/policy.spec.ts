@@ -256,6 +256,7 @@ describe('settings migration', () => {
       eval: { mode: 'auto', timeoutSeconds: 90, model: { provider: 'p', model: 'm' } },
       executor: { model: null, maxWorkers: 5, directory: '', prepare: '', blockedCommands: [] },
       alerts: { enabled: false, minTokensPerSecond: 50, minDecodeMs: 1000, consecutiveSteps: 1, cooldownMinutes: 10, channel: null },
+      pricing: SettingsSchema.parse({}).pricing,
     })
     expect(migrateSettings(migrated)).toEqual(migrated)
   })
@@ -484,4 +485,16 @@ describe('bots and events without a sender', () => {
       ['comments', { listedUnaddressed: false, unlistedAddressed: true, unlistedUnaddressed: false }],
       ['ci', { listedUnaddressed: false, unlistedAddressed: false, unlistedUnaddressed: false }]])
   })
+})
+
+it('defaults token pricing to the official DeepSeek reference rates and rejects invalid rates or currency symbols', () => {
+  const defaults = SettingsSchema.parse({}).pricing
+  expect(defaults.currency).toBe('$')
+  expect(defaults.rates['deepseek-official/deepseek-flash']).toEqual({ input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0 })
+  expect(defaults.rates['deepseek-official/deepseek-v4-pro']).toEqual({ input: 1.32, output: 3.96, cacheRead: 0.044, cacheWrite: 0 })
+  const custom = SettingsSchema.parse({ pricing: { currency: '¥', rates: { 'provider-a/model-a': { input: 1, output: 2 } } } })
+  expect(custom.pricing).toEqual({ currency: '¥', rates: { 'provider-a/model-a': { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } } })
+  expect(() => SettingsSchema.parse({ pricing: { rates: { 'provider-a/model-a': { input: -1, output: 2 } } } })).toThrow()
+  expect(() => SettingsSchema.parse({ pricing: { rates: { 'no-slash': { input: 1, output: 2 } } } })).toThrow()
+  expect(() => SettingsSchema.parse({ pricing: { currency: 'x'.repeat(17) } })).toThrow()
 })

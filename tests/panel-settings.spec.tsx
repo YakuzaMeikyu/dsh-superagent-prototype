@@ -128,7 +128,7 @@ it('lists the settings groups stages first, opens each stage\'s group from its s
   async () => {
   await mount()
   await click(tab(zh['tab.settings']))
-  expect(all('.dt-settings-link').map(link => link.textContent)).toEqual(['来源', '评估', '执行', '告警', '提示词', '部署'])
+  expect(all('.dt-settings-link').map(link => link.textContent)).toEqual(['来源', '评估', '执行', '费用', '告警', '提示词', '部署'])
   expect(document.querySelector('.dt-settings-link[aria-current="page"]')?.textContent).toBe(zh['term.source'])
   for (const [tab, group] of [['来源', '来源'], ['评估', '评估'], ['执行', '执行']] as const) {
     await click(find(tab, '[role="tab"]'))
@@ -144,4 +144,29 @@ it('lists the settings groups stages first, opens each stage\'s group from its s
   await remount()
   await click(tab(zh['tab.settings']))
   expect(document.querySelector('.dt-settings-link[aria-current="page"]')?.textContent).toBe(zh['promptPart.runtime/work'])
+})
+
+it('edits the token pricing currency and per-model rates and saves them as the pricing block', async () => {
+  await mount()
+  await click(tab(zh['tab.settings']))
+  await click(find(zh['settingsGroup.pricing'], '.dt-settings-link'))
+  expect(field<HTMLInputElement>(zh.pricingCurrency).value).toBe('$')
+  await type(field<HTMLInputElement>(zh.pricingCurrency), '¥')
+  const rows = all('.dt-pricing-table tbody tr')
+  expect(rows).toHaveLength(2)
+  const first = rows[0]!.querySelectorAll('input')
+  expect(first[0]!.value).toBe('deepseek-official/deepseek-flash')
+  await type(first[1] as HTMLInputElement, '0.5')
+  await click(zh.pricingAddRate)
+  const added = all('.dt-pricing-table tbody tr')[2]!.querySelectorAll('input')
+  await type(added[0] as HTMLInputElement, 'provider-a/model-a')
+  await type(added[1] as HTMLInputElement, '1')
+  await type(added[2] as HTMLInputElement, '2')
+  await type(added[3] as HTMLInputElement, '0.1')
+  await click(zh.save)
+  expect(server.requests.filter(request => request.method === 'PUT').map(request => request.path)).toEqual(['settings/pricing'])
+  expect(server.settings.pricing).toEqual({ currency: '¥', rates: {
+    'deepseek-official/deepseek-flash': { input: 0.5, output: 1.2, cacheRead: 0.006, cacheWrite: 0 },
+    'deepseek-official/deepseek-v4-pro': { input: 1.32, output: 3.96, cacheRead: 0.044, cacheWrite: 0 },
+    'provider-a/model-a': { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0 } } })
 })

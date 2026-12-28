@@ -222,3 +222,32 @@ it('sends one stop for a double click on Confirm', async () => {
   await act(async () => { confirm.click(); confirm.click() })
   expect(server.requests.filter(request => request.path === 'tickets/t1/stop')).toHaveLength(1)
 })
+
+it("shows a Ticket's tokens and cost in its row and its token usage breakdown on the Ticket page", async () => {
+  const tokens = { inputTokens: 1000, outputTokens: 500, cacheReadTokens: 2000, cacheWriteTokens: 0, totalTokens: 3500 }
+  const usage = { tokens, cost: 0.001, currency: '¥', unpriced: [],
+    routes: [{ route: 'deepseek-official/deepseek-flash', tokens, cost: 0.001 }] }
+  server.tickets.open = [ticketSummary({ usage })]
+  server.ticketDetails.t1 = { ...server.ticketDetails.t1!, usage }
+  await mount()
+  await click(zh['tab.execution'])
+  expect(document.querySelector('.dt-ticket-meta .dt-usage')?.textContent).toBe('3.5k tokens · ¥0.0010')
+  expect(document.querySelector('.dt-ticket-meta .dt-usage')?.getAttribute('title')).toContain('deepseek-official/deepseek-flash')
+  await click(all('.dt-open').find(button => button.textContent === '修复回归')!)
+  expect(all('.dt-section-title .dt-section-name').map(item => item.textContent)).toContain('Token 消耗')
+  expect(document.querySelector('.dt-kv')?.textContent).toContain('3.5k tokens')
+  expect(document.querySelector('.dt-kv')?.textContent).toContain('¥0.001')
+})
+
+it('names unpriced routes instead of a cost when a Ticket model has no configured rate', async () => {
+  const tokens = { inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 120 }
+  const usage = { tokens, currency: '$', unpriced: ['provider-b/model-b'],
+    routes: [{ route: 'provider-b/model-b', tokens }] }
+  server.tickets.open = [ticketSummary({ usage })]
+  server.ticketDetails.t1 = { ...server.ticketDetails.t1!, usage }
+  await mount()
+  await click(zh['tab.execution'])
+  expect(document.querySelector('.dt-ticket-meta .dt-usage')?.textContent).toBe('120 tokens · 未定价')
+  await click(all('.dt-open').find(button => button.textContent === '修复回归')!)
+  expect(text()).toContain('尚未在设置›费用中配置这些模型的价格：provider-b/model-b')
+})

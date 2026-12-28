@@ -12,4 +12,6 @@ export const LIMITS = {
   throughputMinDecodeMs: { min: 0, max: 600_000 },
   throughputConsecutiveSteps: { min: 1, max: 100 },
   throughputCooldownMinutes: { min: 0, max: 1440 },
+  pricePerMillion: { min: 0, max: 100_000 },
+  currencySymbol: 16,
 } as const

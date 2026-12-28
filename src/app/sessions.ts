@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { MessageId } from '@deepseek-ai/dsh-llm'
 import { scopeParentOf } from '@deepseek-ai/dsh-scope'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import { dirname } from 'node:path'
 import { z } from 'zod'
 import { key, liveTicket, type Ticket } from '../core/index.ts'
@@ -39,13 +39,16 @@ export interface SessionsHost {
   tools(agent: Agent, ticket?: Ticket): Tool[]
   /** Observes the events of managed non-subagent Sessions, such as throughput alerts, and clears state when one is disposed. */
   readonly throughput?: { observe(sessionId: string, event: ThroughputEvent): void; clear(sessionId: string): void }
+  /** Seeds and observes per-Ticket token usage for managed worker and subagent Sessions. */
+  readonly usage?: { seed(ticketId: string, sessionId: string, events: readonly SessionEvent[]): Promise<void> | void
+    observe(ticketId: string, sessionId: string, event: SessionEvent): void }
 }
 
 /**
  * What Sessions registered for an agent it decorated: the releases of its prompt section, tools and skill scope, the scope
  * its skills are registered in, and the skills of one prompt revision; for a worker's subagent, only its tool limits.
  */
-interface SessionBinding { disposers: (() => void)[]; scope?: Context; skills?: { revision: number; dispose: () => void }; subagent?: true }
+interface SessionBinding { disposers: (() => void)[]; ticketId?: string; scope?: Context; skills?: { revision: number; dispose: () => void }; subagent?: true }
 
 /** The agent presets Executor Sessions and the main Session are created with, which the bundle's patch defines. */
 export const WORKER_PRESET = 'dsh-superagent-worker', ROUTER_PRESET = 'dsh-superagent-router'
@@ -119,7 +122,9 @@ export class Sessions {
     ctx.on('session/event', (session, event) => {
       const agent = ctx.agents.get(session.id)
       const binding = agent && agent.session === session ? this.bindings.get(agent) : undefined
-      if (!agent || !binding || binding.subagent) return
+      if (!agent || !binding) return
+      if (binding.ticketId) this.host.usage?.observe(binding.ticketId, agent.id, event)
+      if (binding.subagent) return
       this.retryHealth.observe(agent.id, event)
       this.host.throughput?.observe(agent.id, event)
       this.updateModelHealth()
@@ -242,9 +247,14 @@ export class Sessions {
     const host = this.host
     const master = agent.id === host.masterId
     const ticket = master ? undefined : this.ticketOf(agent)
-    if (!master && !ticket) { this.limitSubagent(agent); return }
-    const binding: SessionBinding = { disposers: [] }
+    if (!master && !ticket) {
+      const ticketId = this.limitSubagent(agent)
+      if (ticketId) await this.seedUsage(agent, ticketId)
+      return
+    }
+    const binding: SessionBinding = { disposers: [], ...(ticket ? { ticketId: ticket.id } : {}) }
     this.bindings.set(agent, binding)
+    await this.seedUsage(agent, ticket?.id)
     this.retryHealth.restore(agent.id, agent.session.snapshotEvents())
     if (agent.status === 'idle') this.retryHealth.clear(agent.id)
     this.updateModelHealth()
@@ -308,15 +318,22 @@ export class Sessions {
    * permissions, gets the same work tools as the worker, and none once the worker's ticket ended. Any other agent is left as
    * it is.
    */
-  private limitSubagent(agent: Agent): void {
+  private limitSubagent(agent: Agent): string | undefined {
     let parent = agent.session.header.parentSession
     // Up the subagents' parents to the worker, which are loaded while their subagents run.
     for (let depth = 0; parent !== undefined && ticketOfSession(parent) === undefined && depth < 8; depth++) {
       parent = this.ctx.agents.get(parent)?.session.header.parentSession
     }
     const ticketId = parent === undefined ? undefined : ticketOfSession(parent)
-    if (ticketId === undefined || !this.host.store.tickets.get(ticketId)) return
-    this.bindings.set(agent, { disposers: this.workOnly(agent, ticketId), subagent: true })
+    if (ticketId === undefined || !this.host.store.tickets.get(ticketId)) return undefined
+    this.bindings.set(agent, { disposers: this.workOnly(agent, ticketId), subagent: true, ticketId })
+    return ticketId
+  }
+  /** Seeds a Session's token usage from its durable events before live events continue the fold. */
+  private async seedUsage(agent: Agent, ticketId: string | undefined): Promise<void> {
+    if (!ticketId || !this.host.usage || typeof agent.session.readEvents !== 'function') return
+    const events = await agent.session.readEvents()
+    await this.host.usage.seed(ticketId, agent.id, events)
   }
   /** Register the skills of a prompt version in the agent's skill scope, in place of an earlier version's. */
   private bindSkills(binding: SessionBinding, version: PromptVersion): void {
