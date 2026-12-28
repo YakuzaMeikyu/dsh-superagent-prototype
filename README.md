@@ -34,6 +34,10 @@ Read the numbered documents in order; each builds only on the ones before it.
 
 `pnpm check` runs the typecheck, the tests and the build.
 
+## Publishing
+
+The package is published to npm as `dsh-superagent` from the `YakuzaMeikyu/dsh-superagent-prototype` repository. To release through the Publish workflow, save an npm token with publish access as the repository secret `NPM_TOKEN`, then push a tag whose name is `v` followed by the `version` in `package.json`. To publish by hand, run `pnpm check && npm publish --access public --registry https://registry.npmjs.org` as a user with publish access to the package.
+
 ## License
 
 [MIT](LICENSE)

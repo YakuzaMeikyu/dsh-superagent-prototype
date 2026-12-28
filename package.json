@@ -3,8 +3,15 @@
   "author": "DeepSeek Harness Team <team@dsh.dev>",
   "license": "MIT",
   "version": "0.2.0",
-  "private": true,
   "description": "A proactive agent for one GitHub repository, as a DSH (DeepSeek Harness) bundle: it listens to GitHub and optionally Feishu, evaluates requests under a Policy, turns authorized ones into Tickets, and executes each in its own DSH Session.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/YakuzaMeikyu/dsh-superagent-prototype.git"
+  },
+  "homepage": "https://github.com/YakuzaMeikyu/dsh-superagent-prototype#readme",
+  "bugs": {
+    "url": "https://github.com/YakuzaMeikyu/dsh-superagent-prototype/issues"
+  },
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
@@ -24,6 +31,10 @@
     "cordis.patch.yml",
     "locale/*.json",
     "README.md",
+    "SETUP.md",
+    "docs/*.md",
+    "examples",
+    "scripts",
     "prompts",
     "skills"
   ],
@@ -49,7 +60,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "check": "pnpm typecheck && pnpm test && pnpm build",
-    "prepack": "pnpm build"
+    "prepare": "pnpm build"
   },
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
