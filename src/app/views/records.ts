@@ -7,6 +7,7 @@ import type { ChannelLink, Localized } from '../../sources/kind.ts'
 import type { SourceRegistry } from '../../sources/registry.ts'
 import { workerSessionId } from '../../executor/dsh.ts'
 import type { Store } from '../store.ts'
+import { ticketUsage, type TicketUsageView } from '../usage.ts'
 import { attribute, markdown, plain, preview, readable } from './text.ts'
 
 export type LinkTarget = (channel: ChannelRef) => ChannelLink
@@ -42,6 +43,8 @@ export interface Snapshot extends ViewHost {
   actor(actor: ActorRef, human?: boolean): ActorView
   /** The owners of follow-ups (see `ownersOf`). */
   owners: Owners
+  /** Token totals and cost of one Ticket, or undefined when none of its Sessions reported usage. */
+  usage(ticketId: string): TicketUsageView | undefined
 }
 export function snapshot(host: ViewHost): Snapshot {
   const { store, sources } = host
@@ -64,7 +67,12 @@ export function snapshot(host: ViewHost): Snapshot {
     const unnamed = sources.kind(source)?.policy?.unnamed
     return { source, id, name: unnamed ? human === false ? unnamed.bot : unnamed.person : named(id) }
   }
-  return { ...host, threadsOf, rule: id => ({ id, name: rules.get(id) ?? id }), actor, owners: ownersOf(store) }
+  let usageByTicket: Map<string, TicketUsageView> | undefined
+  const usage = (ticketId: string) => {
+    usageByTicket ??= ticketUsage(store, settings.pricing)
+    return usageByTicket.get(ticketId)
+  }
+  return { ...host, threadsOf, rule: id => ({ id, name: rules.get(id) ?? id }), actor, owners: ownersOf(store), usage }
 }
 
 /**
@@ -139,7 +147,8 @@ export function threadFacts(store: Store, thread: Thread) {
 }
 export type ThreadFactsView = ReturnType<typeof threadFacts>
 export const ticketLine = (view: Snapshot, ticket: Ticket) => ({ ...ticketSummary(ticket),
-  threads: view.threadsOf(ticket.id).map(thread => threadFacts(view.store, thread)) })
+  threads: view.threadsOf(ticket.id).map(thread => threadFacts(view.store, thread)),
+  ...view.usage(ticket.id) ? { usage: view.usage(ticket.id) } : {} })
 export function threadTitle(store: Pick<Store, 'read'>, thread: Thread): string {
   const label = attribute(thread.meta.label)
   if (label) return label

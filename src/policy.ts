@@ -108,6 +108,26 @@ export const AlertConfigSchema = z.object({
   channel: AlertChannelSchema.nullable().default(null),
 }).strict()
 export type AlertConfig = z.infer<typeof AlertConfigSchema>
+/** Price of one model route in currency units per million tokens; cache traffic is priced separately. */
+export const TokenPriceSchema = z.object({
+  input: z.number().finite().min(LIMITS.pricePerMillion.min).max(LIMITS.pricePerMillion.max),
+  output: z.number().finite().min(LIMITS.pricePerMillion.min).max(LIMITS.pricePerMillion.max),
+  cacheRead: z.number().finite().min(LIMITS.pricePerMillion.min).max(LIMITS.pricePerMillion.max).default(0),
+  cacheWrite: z.number().finite().min(LIMITS.pricePerMillion.min).max(LIMITS.pricePerMillion.max).default(0),
+}).strict()
+export type TokenPrice = z.infer<typeof TokenPriceSchema>
+/** Reference rates for the official DeepSeek routes, in USD per million tokens; operators edit them to match their bills. */
+export const DEFAULT_PRICING_RATES: Readonly<Record<string, TokenPrice>> = {
+  'deepseek-official/deepseek-flash': { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0 },
+  'deepseek-official/deepseek-v4-pro': { input: 1.32, output: 3.96, cacheRead: 0.044, cacheWrite: 0 },
+}
+const PricingKeySchema = z.string().trim().min(3).max(200).regex(/^[^/\s]+\/\S+$/, 'Use provider/model')
+/** Token prices per provider/model route and the currency symbol shown with computed costs. */
+export const PricingConfigSchema = z.object({
+  currency: z.string().trim().min(1).max(LIMITS.currencySymbol).default('$'),
+  rates: z.record(PricingKeySchema, TokenPriceSchema).default(() => ({ ...DEFAULT_PRICING_RATES })),
+}).strict()
+export type PricingConfig = z.infer<typeof PricingConfigSchema>
 export const SettingsSchema = z.object({
   paused: z.boolean().default(false),
   sources: z.record(z.string().regex(/^[a-z][a-z0-9-]*$/), SourceInstanceSchema).default({}),
@@ -115,9 +135,10 @@ export const SettingsSchema = z.object({
   eval: EvalConfigSchema.default(() => EvalConfigSchema.parse({})),
   executor: ExecutorConfigSchema.default(() => ExecutorConfigSchema.parse({})),
   alerts: AlertConfigSchema.default(() => AlertConfigSchema.parse({})),
+  pricing: PricingConfigSchema.default(() => PricingConfigSchema.parse({})),
 }).strict()
 export type Settings = z.infer<typeof SettingsSchema>
-export type SettingsBlock = 'policy' | 'eval' | 'executor' | 'alerts' | `source:${string}`
+export type SettingsBlock = 'policy' | 'eval' | 'executor' | 'alerts' | 'pricing' | `source:${string}`
 export type SettingsSave = SettingsBlock | 'pause'
 export type SettingsOrigin = 'panel' | 'tool' | 'sync'
 

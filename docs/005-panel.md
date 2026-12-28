@@ -20,8 +20,8 @@ The tabs follow the workflow: **Overview**, **Source**, **Trigger**, **Eval**, *
 | Source | Source state, setup problems and non-zero counts. Filtered Triggers and dropped messages cover the same 24-hour window as Overview |
 | Trigger | Threads filtered by Subscribed, Evaluating, New Triggers in 24 h, or All Threads. Each Thread shows its Triggers newest first, Decisions and Subscriptions |
 | Eval | Decisions with their reason and matched rules |
-| Execution | Executor state, Pause processing, and Tickets filtered by Open, Pending, Working, Waiting for a Trigger or Ended. Ticket details show actions, authorization, waiting Inputs, Subscriptions and Assignments |
-| Settings | Sources, Eval, Execution, Alerts, Prompts and Deployment. Each group includes its save history |
+| Execution | Executor state, Pause processing, and Tickets filtered by Open, Pending, Working, Waiting for a Trigger or Ended. Each Ticket with recorded usage shows its tokens and estimated cost; details show actions, authorization, token usage, waiting Inputs, Subscriptions and Assignments |
+| Settings | Sources, Eval, Execution, Pricing, Alerts, Prompts and Deployment. Each group includes its save history |
 
 ### Reading individual records
 
@@ -31,11 +31,14 @@ A human follow-up still owned by an Executor is marked **Delivered to Ticket**, 
 
 Ticket details show the originating Trigger, Decision and reason, scope and Policy version. Assignments and secondary details are folded below the immediate actions. **Retry** is available for failed Input delivery or a Ticket waiting for a person after a blocked or failed Report. Ended Tickets show outcomes such as **Pull request merged** or **Stopped by a person**.
 
+Ticket rows and pages show the tokens its Executor and subagent Sessions consumed, broken down into input, output, cache read and cache write, and the estimated cost under the configured rates. A Ticket with any unpriced model route shows its token count and names the unpriced routes instead of a cost. The Overview's Executor block shows how many Tickets are running out of the concurrency limit, and the Execution status repeats the running and queued counts.
+
 ## Settings groups
 
 - **Sources:** one card per Source with its switch, fields and verified account facts. GitHub also offers receive-all switches for new Issues, pull requests, comments and default-branch CI. Polling and read limits are under Advanced.
 - **Eval:** the Policy version and rules, followed by **On each Source** and the Eval settings. Each Source tab contains its allowed list, membership sync, admission table and bot list. Sync runs at startup and on **Sync now**. The admission table distinguishes receiving scope, sender membership and whether the message addresses the agent. Eval settings select the accept mode, timeout and assessment model.
 - **Execution:** worker model, concurrency, directory root, prepare command and blocked commands. Clicking an available variable inserts it into the prepare command.
+- **Pricing:** the currency symbol and the price per million tokens for each provider/model route, used to estimate Ticket costs from provider-reported usage. Defaults cover the official DeepSeek Flash and V4 Pro routes; edit the rates to match your bill.
 - **Alerts:** whether to send a throughput-drop notice, the `tokens/s` threshold, the shortest decode window, consecutive low steps, cooldown minutes, and the Channel the notice goes to. A Channel that declares notice fields, such as GitHub's target Issue or PR number, shows those fields; others take a raw address as JSON.
 - **Prompts:** **Edit** changes team sections, built-in parts and skills. **Full prompt** shows the assembled text and compares it with saved text or defaults. **History** lists versions. Edited built-in parts are marked changed and can be reset; templates list their required placeholders.
 

@@ -41,6 +41,7 @@ import { pullEndNotices } from '../sources/github-pull.ts'
 import { HealthBoard } from '../infra/health.ts'
 import { Outbox } from './outbox.ts'
 import { ThroughputAlerts } from './throughput-alerts.ts'
+import { UsageTracker } from './usage.ts'
 import { Passes } from './passes.ts'
 import { Setup } from './setup.ts'
 import { feishuKind, feishuSettings } from '../sources/feishu.ts'
@@ -83,6 +84,7 @@ export class Runtime extends Service implements SourceHost {
   readonly assessor: MasterAssessor
   readonly outbox: Outbox
   readonly throughput: ThroughputAlerts
+  readonly usage: UsageTracker
   readonly engine: Engine
   readonly passes: Passes
   readonly ready: Promise<void>
@@ -138,6 +140,8 @@ export class Runtime extends Service implements SourceHost {
       })
       const controlSide = !worker
       const outbox = this.outbox = new Outbox({ store, effects, sources, commands, paused: () => this.paused() }, controlSide)
+      const usage = this.usage = new UsageTracker({ store, context: ctx, workerId: machine.workerId ?? '',
+        report: error => ctx.logger.warn('dsh-superagent usage tracking failed: %s', String(error)) })
       const throughput = this.throughput = new ThroughputAlerts({ store, outbox,
         channel: (source, address) => {
           const kind = sources.kind(source)
@@ -159,7 +163,7 @@ export class Runtime extends Service implements SourceHost {
         feishuPageSize: () => feishuSettings(sources).readPageSize, sourceLink: link }
       const sessions = this.sessions = new Sessions({ context: ctx, store, prompts, effects, health: board.claim('models'), masterId,
         lifetime: this.lifetime,
-        closing: () => this.closing(), environment, throughput,
+        closing: () => this.closing(), environment, throughput, usage,
         tools: (agent, ticket) => ticket ? executorTools(this.toolHost, ticket) : mainTools(this.toolHost, agent) }, controlSide)
       const policyChanged: EngineForSettings['policyChanged'] = (from, to, effects) => { this.engine.policyChanged(from, to, effects) }
       this.settings = new Settings({ store, sources, engine: { policyChanged }, health: board, context: ctx, lifetime: this.lifetime, sessions,
@@ -244,6 +248,7 @@ export class Runtime extends Service implements SourceHost {
       this.runtimeHealth.set({ ...health('paused', 'setupPending'), at: now() })
       return
     }
+    if (role !== 'control') await this.usage.backfill()
     if (role === 'worker') {
       // Keep the Source kinds for ticket environment and context without starting their watchers.
       this.sources.register(githubKind)

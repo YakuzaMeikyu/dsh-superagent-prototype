@@ -2,7 +2,7 @@
 import type { FieldSpec } from '../sources/kind.ts'
 import type { SourceRegistry } from '../sources/registry.ts'
 import { KV } from '../kv.ts'
-import { AlertConfigSchema } from '../policy.ts'
+import { AlertConfigSchema, PricingConfigSchema } from '../policy.ts'
 import type { Store, SettingsVersion } from './store.ts'
 
 type SourceSettings = SettingsVersion['settings']['sources'][string]
@@ -11,7 +11,7 @@ export type SettingsChangeCode = 'ruleAdded' | 'ruleRenamed' | 'ruleInstruction'
   | 'sourceEnabled' | 'sourceDisabled' | 'sourceField' | 'sourceRowsAdded' | 'sourceRowsRemoved' | 'sourceRowsChanged' | 'sourceAdmission'
   | 'mode' | 'timeout' | 'evalModel' | 'executorModel' | 'maxWorkers' | 'paused' | 'resumed' | 'executionDirectory' | 'prepareCommand'
   | 'blockedCommands' | 'alertsEnabled' | 'alertsDisabled' | 'alertThreshold' | 'alertMinDecode' | 'alertSteps' | 'alertCooldown'
-  | 'alertChannel'
+  | 'alertChannel' | 'pricingCurrency' | 'pricingRates'
 /** A single settings diff entry rendered by the panel using `change.<code>` and field labels from the Source listing. */
 export interface SettingsChange {
   code: SettingsChangeCode; items?: string[]; from?: string | number | boolean; to?: string | number | boolean; name?: string; source?: string
@@ -83,6 +83,11 @@ function settingsChanges(before: SettingsVersion['settings'], after: SettingsVer
     const channel = (value: typeof beforeAlerts.channel) => value ? `${value.source} ${JSON.stringify(value.address)}` : '—'
     changes.push({ code: 'alertChannel', from: channel(beforeAlerts.channel), to: channel(afterAlerts.channel) })
   }
+  const beforePricing = before.pricing ?? PricingConfigSchema.parse({}), afterPricing = after.pricing ?? PricingConfigSchema.parse({})
+  if (beforePricing.currency !== afterPricing.currency) changes.push({ code: 'pricingCurrency', from: beforePricing.currency, to: afterPricing.currency })
+  const rateKeys = [...new Set([...Object.keys(beforePricing.rates), ...Object.keys(afterPricing.rates)])]
+    .filter(key => !same(beforePricing.rates[key], afterPricing.rates[key]))
+  if (rateKeys.length) changes.push({ code: 'pricingRates', items: rateKeys })
   for (const id of new Set([...Object.keys(before.sources), ...Object.keys(after.sources)])) changes.push(...sourceChanges(id, before.sources[id], after.sources[id], sources))
   return changes
 }
