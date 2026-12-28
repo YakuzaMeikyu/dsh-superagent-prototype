@@ -1,6 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { bindScopeParent } from '@deepseek-ai/dsh-scope'
 import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdir, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
@@ -76,7 +77,8 @@ async function receive(trigger: Trigger, target = runtime) {
 }
 let services: Record<string, unknown>
 type Registry = { create: (cwd: string) => Promise<{ id: string }>; archivedSessionIds: string[]
-  archiveSession: ReturnType<typeof vi.fn>; unarchiveSession: ReturnType<typeof vi.fn> }
+  archiveSession: ReturnType<typeof vi.fn>; unarchiveSession: ReturnType<typeof vi.fn>
+  list: () => []; delete: ReturnType<typeof vi.fn> }
 let workspace: Registry
 /** DSH's job registry the Runtime's Executor reads its workers' shell jobs from. */
 let jobs: ReturnType<typeof jobRegistry>
@@ -210,7 +212,7 @@ beforeEach(async () => {
     modelController: { catalog: vi.fn(async () => ({ default: { provider: 'host', model: 'default' }, routableProviders: ['host'], groups: [], failures: [] })) },
     sessionQuery: { readSession: vi.fn(async () => ({ events: [] })) },
     sessionPersistence: { flush: vi.fn(async () => {}), open: vi.fn(async () => ({ read: async () => ({ events: [] }), [Symbol.asyncDispose]: async () => {} })) },
-    workspaceRegistry: workspace = { create: async (cwd: string) => ({ id: cwd }), archivedSessionIds: [],
+    workspaceRegistry: workspace = { create: async (cwd: string) => ({ id: cwd }), archivedSessionIds: [], list: () => [], delete: vi.fn(async () => false),
       archiveSession: vi.fn(async (id: string) => { if (!workspace.archivedSessionIds.includes(id)) workspace.archivedSessionIds.push(id) }),
       unarchiveSession: vi.fn(async (id: string) => { const at = workspace.archivedSessionIds.indexOf(id); if (at >= 0) workspace.archivedSessionIds.splice(at, 1) }) },
     permissionPresets: { set: () => {} }, subprocess, webServer: { host: '127.0.0.1', port: 3082, register: (route: { handler: HttpHandler }) => { http = route.handler; return () => {} } }, jobs: jobs.service }
@@ -267,6 +269,20 @@ it('archives the worker Session of a Ticket that ended before the retention wind
   await runtime.executor.archiveEndedSessions(Date.now())
   expect(workspace.archiveSession).toHaveBeenCalledWith(sessionId)
   expect(workspace.archivedSessionIds).toContain(sessionId)
+})
+
+it('removes an inactive Ticket workspace after archiving its Session, once every two days', async () => {
+  const { ticket, sessionId } = await acceptedTicket()
+  const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString()
+  runtime.store.tickets.save({ ...ticket, ended: { at: old, by: 'executor', outcome: 'completed' } })
+  const directory = ticket.execution!.directory
+  await mkdir(directory, { recursive: true }); await writeFile(join(directory, 'work.txt'), 'finished\n')
+  await runtime.executor.archiveEndedSessions(Date.now())
+  expect(workspace.archiveSession).toHaveBeenCalledWith(sessionId)
+  await expect(stat(directory)).rejects.toThrow()
+  await mkdir(directory, { recursive: true }); await writeFile(join(directory, 'work.txt'), 'finished\n')
+  await runtime.executor.archiveEndedSessions(Date.now() + 60_000)
+  expect((await stat(directory)).isDirectory()).toBe(true)
 })
 
 it('fans a person\'s later thread message out to the live worker as context and tells the orchestrator, without an Eval', async () => {

@@ -206,6 +206,8 @@ That context supplies deployment and commands, setup readiness (`ready`, `config
 
 An hourly sweep archives the worker Session of each Ticket that ended more than one day ago through DeepSeek Harness's workspace registry. A Session that is still active, already archived or unknown is skipped and tried on a later sweep. Before `Sessions` ensures or prompts a Session, it unarchives it first, so a Ticket resumed by a later message continues in the same Session.
 
+After each archive sweep, a process also removes inactive Ticket workspaces when two days have passed since its last run: Tickets ended more than one day ago that a person did not stop and that follow no open pull request of their own. It removes each workspace directory and the workspace registrations pointing at it; a directory with pending changes, a detached HEAD, or commits not retained by another ref stays. The per-process timestamp is in `kv` (`KV.executor.workspaceCleanup`), and workers take a lock beside the execution root so one sweep runs at a time.
+
 Transient provider and network failures get three retries. Launches use effect backoff; failed turns receive continuation messages after 15, 30 and 60 seconds. `inputMessage` renders each Input from current Ticket state, and `mandateInstructions` adds the matched-rule limits for inferred work.
 
 `install` subscribes to Session events; `dispose` unsubscribes. A turn end normally reports waiting, except after readiness or while human action is required. Errors report failed. At startup, `resume` reports interrupted Assignments through `assignmentInterrupted` and requeues pending launches that do not wait for a person, oldest Ticket first.
@@ -357,6 +359,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/views/settings.ts` | The settings page's view: each block with its revision, each Source's settings with its kind's form, and the execution environment |
 | `src/app/views/overview.ts` | The overview: Tickets that need a person, problems, the last day's flow and the Executor's load |
 | `src/executor/dsh.ts` | The DshExecutor, `WorkerSlots`, `ticketExecution`, `inputMessage` and `mandateInstructions` |
+| `src/executor/workspaces.ts` | Inactive Ticket workspace selection and cleanup: ended Tickets, workspace directory removal with Git retention checks, and workspace registration deletion |
 | `src/executor/background.ts` | A worker's background work in DeepSeek Harness, the shell jobs its Session owns (`ctx.jobs`) and its subagents (`ctx.subagents`): `runningJobs`, `untilQuiet`, `killJobs`, `collectJobs`, `stopSubagents`, `stopBackground`, `until`, and `cancelled`, the workers whose turn a stop of their subagents cancelled |
 | `src/executor/worker-pool.ts` | Shared-store worker-pool coordination: control and worker heartbeats, ticket ownership through `claimOwner`, `releaseOwner`, `ownerOf` and `ownedTickets`, and `recoverStaleWorkers` for a stalled worker's tickets |
 | `src/infra/commands.ts` | `Commands`, the CLI transport: `run`; `api` and `pages`, limited to the configured repository and validated; `lark` as the bot; `git`. `CliError` carries the code a command's output reports, such as a GitHub HTTP status, and a command that prints nothing fails with how it ended, never with its arguments; `validItems` skips and counts the malformed items of a list |
@@ -441,6 +444,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/migration.spec.ts` | The schema 11 migration: every stored record in its current shape, and the refusal of older schemas |
 | `tests/store.spec.ts` | Repositories and their working sets, in SQLite as in memory, the kv area, with every key of `KV` spelled only in `src/kv.ts` and the migration, settings history and queries |
 | `tests/session-archive.spec.ts` | Selecting ended worker Sessions for archival, skipping already archived or active ones, and unarchiving before resuming |
+| `tests/workspace-cleanup.spec.ts` | Selecting inactive Ticket workspaces, removing clean retained worktrees and plain directories, keeping dirty or unretained Git workspaces, and deleting workspace registrations |
 | `tests/worker-pool.spec.ts` | Worker and control heartbeats, ticket ownership claims and releases, and recovering a stalled worker's tickets |
 | `tests/prompts.spec.ts` | Prompt validation, assembly and versions |
 | `tests/cards.spec.ts` | The rules the built-in text must state, file by file |
@@ -492,7 +496,7 @@ Dismissal is stored on its Decision. Input text is rendered from the Ticket when
 
 Read caches use bounded in-memory `TextCache` instances and are lost on restart. A Session paging through an original Source record or prompt preview must reread offset 0 after a restart. Feishu links resolved after intake are cached the same way; link-based search finds them only after that link has been read during the current process lifetime.
 
-Nothing deletes old records yet, so these grow without bound: the `trigger`, `disposition` and `decision` rows; ended Tickets and their Threads; the outbox's receipts; and in `kv`, every saved settings revision and prompt version, the prompt revisions each Session worked under, and the Sources' records per Thread and per Issue or pull request. Archiving a worker Session only changes DeepSeek Harness's workspace record; its Session log and the Ticket's rows stay.
+Nothing deletes old records yet, so these grow without bound: the `trigger`, `disposition` and `decision` rows; ended Tickets and their Threads; the outbox's receipts; and in `kv`, every saved settings revision and prompt version, the prompt revisions each Session worked under, and the Sources' records per Thread and per Issue or pull request. Archiving a worker Session only changes DeepSeek Harness's workspace record; its Session log and the Ticket's rows stay. The workspace sweep removes inactive Ticket directories and workspace registrations, but Session logs and Ticket rows still stay.
 
 `SCHEMA_VERSION` only increases. A database of a newer version refuses to start; `src/app/migration.ts` upgrades a database of the pre-release schema 10 once, at start, and refuses an older one.
 

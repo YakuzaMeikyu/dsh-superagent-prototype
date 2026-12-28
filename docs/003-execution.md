@@ -127,6 +127,10 @@ An hourly sweep archives the Executor Session of each Ticket that ended more tha
 
 When a person's message resumes an ended Ticket, or a retry or new notification starts work on an open Ticket, its Session is unarchived before the next message is delivered. The Session log and the Ticket remain in the Store.
 
+### Inactive workspaces
+
+After the Session archive sweep, an hourly tick removes inactive Ticket workspaces once two days have passed since that process last removed them. A workspace is inactive when its Ticket ended more than one day ago, was not stopped by a person, and follows no open pull request of its own. The sweep removes the workspace directory and the DeepSeek Harness workspace registrations pointing at it. A Git workspace stays when it has uncommitted or untracked changes, a detached HEAD, or commits that no remote-tracking branch, imported pull-request ref or `main` contains; a clean worktree is removed with `git worktree remove` and its local branch is deleted so a later prepare command can recreate it. A directory outside the configured execution root is never removed. The last run is stored per process in Store, and worker processes serialize the sweep with a lock beside the execution root, so each worker removes its own workspace registrations on consecutive sweeps.
+
 ### Follow-ups and context Threads
 
 The Executor decides human follow-ups on its Ticket's own Threads. It handles in-scope requests and hands back requests beyond its scope or for another Ticket. Once no Executor owns the message, it becomes a candidate for the main Session. The main Session may otherwise act on the follow-up only to stop work at the person's request.

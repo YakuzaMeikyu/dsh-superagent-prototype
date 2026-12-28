@@ -40,6 +40,8 @@ export const KV = {
     worker: family<{ id: string; startedAt: string; heartbeatAt: string; pid: number }, [id: string]>('workers-worker:'),
     owner: family<{ workerId: string; assignmentId: string; at: string }, [ticketId: string]>('workers-owner:'),
   },
+  /** Executor: the time each process last removed inactive Ticket workspaces, keyed by worker ID or `all`. */
+  executor: { workspaceCleanup: family<number, [worker: string]>('executor-workspace-cleanup:') },
   /** Sessions: prompt revisions each Session has worked under, ordered oldest first; the last entry (`.at(-1)`) is its active revision. */
   sessions: { prompts: family<number[], [session: string]>('session-prompts:') },
   /** Schema 11 migration: legacy main-Session queues imported into the effect table. */
