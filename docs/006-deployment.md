@@ -74,15 +74,23 @@ Run this block once, on a machine that has no `superagent` profile yet:
 
 ```sh
 npm install -g @deepseek-ai/dsh@0.3.0-rc.4
-git clone <this repository> dsh-superagent && cd dsh-superagent
-pnpm install && pnpm build
 dsh superagent --from-default-profile web --dump-config > /dev/null
-dsh plugin --profile superagent add "link:$PWD"
+dsh plugin --profile superagent add dsh-superagent
 ```
 
 The pinned version above is public; other versions must satisfy `engines.dsh` in `package.json`.
 
-The fourth command creates `~/.dsh/profiles/superagent` from the DeepSeek Harness Web template. The fifth installs this bundle. Set `DSH_HOME` to relocate the default `~/.dsh` directory.
+The second command creates `~/.dsh/profiles/superagent` from the DeepSeek Harness Web template, and the third installs this bundle from npm. Set `DSH_HOME` to relocate the default `~/.dsh` directory.
+
+To install from a checkout instead, clone this repository, install its dependencies and build it, then link the checkout:
+
+```sh
+git clone <this repository> dsh-superagent && cd dsh-superagent
+pnpm install && pnpm build
+dsh plugin --profile superagent add "link:$PWD"
+```
+
+An npm installation also contains `SETUP.md`, `docs/`, `examples/` and `scripts/dsh-superagent` in its package directory (`<DSH_HOME>/profiles/superagent/node_modules/dsh-superagent`); run the procedures below from there or from the checkout. The service script keeps logs and control files under `.artifacts/` beside itself.
 
 Run the profile-creation command only for a new installation. If the profile already exists, that command replaces it and deletes its `cordis.patch.yml`, including machine configuration. Do not use it for upgrades.
 
@@ -253,7 +261,7 @@ From an allowed GitHub account, open an Issue or post a comment containing `@<ag
 
 1. Wait until no Executor is in the middle of a turn.
 2. Back up `<stateDir>/orchestrator.sqlite`.
-3. Run `git pull && pnpm install && pnpm build`.
+3. Run `git pull && pnpm install && pnpm build` in a checkout installation, or `dsh plugin --profile superagent add dsh-superagent@latest` in an npm installation.
 4. Run `scripts/dsh-superagent restart` and inspect its status.
 
 A restart ends running Assignments and starts replacements with recovery notes. Team text and overridden prompt parts are retained; parts without overrides follow the new defaults. Review parts marked **Default updated** after upgrading.
