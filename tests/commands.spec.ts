@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { CliError, Commands, commandError } from '../src/infra/commands.ts'
+import { CliError, Commands, commandError, errorSummary, transientNetworkError } from '../src/infra/commands.ts'
 import { feishuKind } from '../src/sources/feishu.ts'
 import { feishuChannel } from '../src/sources/feishu-trigger.ts'
 import { githubKind } from '../src/sources/github.ts'
@@ -145,6 +145,59 @@ describe('GitHub calls', () => {
     // Without a schema, api() returns the raw CLI stdout.
     run.mockResolvedValue('raw file')
     expect(await value.api('contents/README.md', '-H', 'Accept: application/vnd.github.raw')).toBe('raw file')
+  })
+  it('retries a GitHub read on EOF or a TLS handshake timeout, and counts its attempts when they all fail', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const value = commands()
+      const eof = commandError({ stderr: 'Get "https://api.github.com/repos/acme/widgets/issues/12/comments?since=1": EOF', code: 1 })
+      const tls = commandError({ stderr: 'Get "https://api.github.com/repos/acme/widgets/pulls/9": net/http: TLS handshake timeout', code: 1 })
+      const run = vi.spyOn(value, 'run').mockRejectedValueOnce(eof).mockRejectedValueOnce(tls).mockResolvedValueOnce('ok')
+      const read = value.api('issues/12/comments')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(run).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(run).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(await read).toBe('ok')
+      expect(run).toHaveBeenCalledTimes(3)
+      run.mockClear()
+      run.mockRejectedValue(eof)
+      const failing = value.api('issues/12/comments')
+      const seen = failing.then(() => undefined, (error: unknown) => error)
+      await vi.advanceTimersByTimeAsync(3_000)
+      const error = await seen
+      expect(error).toMatchObject({ message: expect.stringContaining('EOF'), attempts: 3 })
+      expect(errorSummary(error)).toBe('Get "https://api.github.com/repos/acme/widgets/issues/12/comments": EOF (after 3 attempts)')
+      expect(run).toHaveBeenCalledTimes(3)
+    } finally { vi.useRealTimers() }
+  })
+  it('does not repeat HTTP failures or GitHub writes, and stops a retry wait when the work aborts', async () => {
+    const value = commands()
+    const run = vi.spyOn(value, 'run')
+    for (const message of ['gh: Bad Gateway (HTTP 502)', 'gh: Not Found (HTTP 404)']) {
+      run.mockRejectedValueOnce(commandError({ stderr: message, code: 1 }))
+      await expect(value.api('issues/12')).rejects.toMatchObject({ message })
+    }
+    expect(run).toHaveBeenCalledTimes(2)
+    run.mockRejectedValueOnce(commandError({ stderr: 'Get "https://api.github.com/x": EOF', code: 1 }))
+    await expect(value.api(z.unknown(), 'issues/12/comments', '--method', 'POST', '-f', 'body=x'))
+      .rejects.toMatchObject({ message: 'Get "https://api.github.com/x": EOF' })
+    expect(run).toHaveBeenCalledTimes(3)
+    expect(transientNetworkError(commandError({ stderr: 'Get "https://api.github.com/x": EOF', code: 1 }))).toBe(true)
+    expect(transientNetworkError(commandError({ stderr: 'gh: Not Found (HTTP 404)', code: 1 }))).toBe(false)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const controller = new AbortController()
+      const scoped = new Commands(() => deployment, {}, controller.signal)
+      const spy = vi.spyOn(scoped, 'run').mockRejectedValue(commandError({ stderr: 'Get "https://api.github.com/x": EOF', code: 1 }))
+      const read = scoped.api('issues/12')
+      const seen = read.then(() => undefined, (error: unknown) => error)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(spy).toHaveBeenCalledTimes(1)
+      controller.abort()
+      await expect(seen).resolves.toMatchObject({ name: 'AbortError' })
+    } finally { vi.useRealTimers() }
   })
   it('read every page of a list, and skip and count an item that does not validate', async () => {
     const value = commands()

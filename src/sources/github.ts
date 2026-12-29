@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { key, type Thread } from '../core/index.ts'
 import { sameName } from '../infra/text.ts'
 import { GithubAccountsSchema } from '../deployment.ts'
-import { CliError, header, rateLimit, validItems, type Tally } from '../infra/commands.ts'
+import { CliError, errorSummary, header, rateLimit, validItems, type Tally } from '../infra/commands.ts'
 import { ciCounts, ciFact, ciFailures, ciSummary, githubThreadContext, pullChecks } from './github-read.ts'
 import { branchCiTrigger, ciTrigger, commentTrigger, CommentSchema, githubAddress, issueTrigger, IssueSchema, pullTrigger, SOURCE }
   from './github-trigger.ts'
@@ -156,13 +156,13 @@ export function apply(ctx: Context): void {
     const controller = new AbortController()
     // Unhandled rejections terminate the DSH process, so a failure escaping the polling loop is reported as source health instead.
     const running = watch(source, controller.signal)
-      .catch((error: unknown) => { source.report('github', { state: 'error', detail: String(error) }) })
+      .catch((error: unknown) => { source.report('github', { state: 'error', detail: errorSummary(error) }) })
     return async () => { controller.abort(); await running }
   })
 }
 /** Returns an error health once `failures` consecutive polls fail, or undefined so a single network interruption stays quiet. */
 export function pollFailure(failures: number, threshold: number, error: unknown): Health | undefined {
-  return failures >= threshold ? health('error', 'pollFailures', { count: String(failures), error: String(error) }) : undefined
+  return failures >= threshold ? health('error', 'pollFailures', { count: String(failures), error: errorSummary(error) }) : undefined
 }
 async function watch(ctx: SourceContext, signal: AbortSignal): Promise<void> {
   let interval = 60
@@ -207,8 +207,8 @@ const deleted = (error: unknown): boolean => error instanceof CliError && error.
 function failed(ctx: SourceContext, round: Round, number: number, error: unknown, abandoned = false): void {
   if (deleted(error)) round.dropped.push(number)
   else if (abandoned) round.abandoned.push(number)
-  else round.failures.push(`#${number}: ${String(error)}`)
-  ctx.threads.patch(`github:${number}`, { pollError: String(error) })
+  else round.failures.push(`#${number}: ${errorSummary(error)}`)
+  ctx.threads.patch(`github:${number}`, { pollError: errorSummary(error) })
 }
 function included(raw: string): { headers: string; body: string } {
   const split = raw.search(/\r?\n\r?\n/)
@@ -232,7 +232,7 @@ async function pollRepository(ctx: SourceContext, round: Round): Promise<void> {
     try { await readStream(ctx, round, stream.id, stream.path, config) }
     catch (error) {
       stopIfLimited(error)
-      if (!stopped(ctx, round)) round.failures.push(`${stream.id}: ${String(error)}`)
+      if (!stopped(ctx, round)) round.failures.push(`${stream.id}: ${errorSummary(error)}`)
     }
   }
   // When CI observation is turned off, clear the failure baseline but preserve the revision counter so future triggers have unique IDs.
@@ -244,7 +244,7 @@ async function pollRepository(ctx: SourceContext, round: Round): Promise<void> {
   try { await pollBranchCi(ctx, round) }
   catch (error) {
     stopIfLimited(error)
-    if (!stopped(ctx, round)) round.failures.push(`default branch CI: ${String(error)}`)
+    if (!stopped(ctx, round)) round.failures.push(`default branch CI: ${errorSummary(error)}`)
   }
 }
 /**
@@ -529,7 +529,7 @@ export async function pollThreads(ctx: SourceContext, signal?: AbortSignal, roun
     catch (error) {
       stopIfLimited(error)
       if (stopped(ctx, round)) throw error
-      if (deleted(error)) round.dropped.push(Number(thread.ref.id)); else round.failures.push(`${thread.key}: ${String(error)}`)
+      if (deleted(error)) round.dropped.push(Number(thread.ref.id)); else round.failures.push(`${thread.key}: ${errorSummary(error)}`)
       throw error
     }
   }, thread => round.read.has(Number(thread.ref.id)), error => error instanceof RateLimitError)

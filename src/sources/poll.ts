@@ -1,5 +1,6 @@
 /** Shared polling helpers for subscribed threads, overlap-safe cursors, and timer-friendly delays. */
 import { liveTicket, type Thread } from '../core/index.ts'
+import { errorSummary } from '../infra/commands.ts'
 import type { SourceContext } from './host.ts'
 
 /** How long a subscribed Thread with no live Ticket continues to be polled after its last Trigger or Ticket end. */
@@ -30,7 +31,7 @@ export async function pollThreads(ctx: SourceContext, source: string, stopped: (
     } catch (error) {
       if (stopped()) return
       if (fatal(error)) throw error
-      ctx.threads.patch(thread.key, { pollError: String(error) })
+      ctx.threads.patch(thread.key, { pollError: errorSummary(error) })
     }
   }
 }

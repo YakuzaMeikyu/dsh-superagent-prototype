@@ -13,7 +13,7 @@ import { pollThreads as pollGithubThreads } from '../src/sources/github.ts'
 import { SourceRegistry } from '../src/sources/registry.ts'
 import { cursorAt, POLL_HORIZON_MS } from '../src/sources/poll.ts'
 import { Store } from '../src/app/store.ts'
-import { Commands, commandError, rateLimit } from '../src/infra/commands.ts'
+import { CliError, Commands, commandError, rateLimit } from '../src/infra/commands.ts'
 import { HealthBoard } from '../src/infra/health.ts'
 import { testDeployment } from './fixtures/deployment.ts'
 import { SettingsSchema, settingsPolicy } from '../src/policy.ts'
@@ -666,7 +666,7 @@ describe('github source', () => {
       'issues/13/comments': [mention(1, 13, '2026-09-08T01:00:00Z')] }
     github(h, routes)
     // A read that failed for another reason than a missing Issue fails the round once every step ran.
-    await expect(pollRound(h)).rejects.toThrow('#12: Error: gh: Bad Gateway (HTTP 502)')
+    await expect(pollRound(h)).rejects.toThrow('#12: gh: Bad Gateway (HTTP 502)')
     expect(h.receive.mock.calls.map(([trigger]) => trigger.meta.number)).toEqual([13])
     // The cursor moved together with the Issue it does not cover yet.
     expect(Date.parse(h.store.get<string>('github-since')!)).toBeGreaterThan(Date.parse('2026-09-08T00:00:00.000Z'))
@@ -697,7 +697,7 @@ describe('github source', () => {
     expect(h.health.github).toMatchObject({ state: 'ready', detail: '2 notifications; next poll ≥ 60s; deleted on GitHub: #14, #15' })
     // GitHub also answers 404 for a private repository the agent lost access to: that is a failure read again.
     github(h, { notifications: [notification(16)] })
-    await expect(pollRound(h)).rejects.toThrow('#16: Error: gh: Not Found (HTTP 404)')
+    await expect(pollRound(h)).rejects.toThrow('#16: gh: Not Found (HTTP 404)')
     expect(h.store.get('github-retry')).toEqual({ 16: expect.objectContaining({ pr: false }) })
     h.store.close()
   })
@@ -743,7 +743,7 @@ describe('github source', () => {
       meta: {} })
     h.store.set('github-cursor:16', '2026-09-01T00:00:00.000Z')
     github(h, { notifications: [notification(16)] })
-    await expect(pollRound(h)).rejects.toThrow('#16: Error: gh: Not Found (HTTP 404)')
+    await expect(pollRound(h)).rejects.toThrow('#16: gh: Not Found (HTTP 404)')
     const first = h.store.get<Record<string, { failedAt: string; attempts: number }>>('github-retry')![16]!
     expect(first).toMatchObject({ attempts: 1, failedAt: expect.any(String) })
     // However many reads failed, a day of failures has not passed: the read is retried, and the round still fails.
@@ -962,6 +962,54 @@ describe('github source', () => {
       for (const dispose of disposers) await dispose()
       value.store.close()
       run.mockRestore()
+    } finally { vi.useRealTimers() }
+  })
+  it('retries a GitHub poll read that hits EOF and never reports the transient failure', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const h = host()
+      h.store.threads.save({ key: 'github:7', ref: { source: 'github', id: '7' }, createdAt: '2026-09-01T00:00:00Z',
+        lastAt: new Date().toISOString(), subscriptions: ['t'], correlated: [], pending: [], meta: { number: 7, isPr: false, title: 'Login fails' } })
+      let comments = 0
+      vi.spyOn(h.commands, 'run').mockImplementation(async (_program, args) => {
+        const path = args[1]!.replace(/^repos\/acme\/widgets\//, '').split('?')[0]!
+        if (path === 'notifications') return 'HTTP/2.0 200 OK\r\nX-Poll-Interval: 60\r\n\r\n[]'
+        comments += 1
+        if (comments === 1) throw commandError({ stderr: 'Get "https://api.github.com/repos/acme/widgets/issues/7/comments?since=2026-09-01T00:00:00.000Z": EOF', code: 1 })
+        return 'HTTP/2.0 200 OK\r\nETag: "abc"\r\n\r\n[]'
+      })
+      const round = pollRound(h)
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(1_000)
+      await expect(round).resolves.toBe(60)
+      expect(comments).toBe(2)
+      expect(h.health.github).toMatchObject({ state: 'ready' })
+      expect(h.store.threads.get('github:7')!.meta).not.toHaveProperty('pollError')
+      h.store.close()
+    } finally { vi.useRealTimers() }
+  })
+  it('names persistent GitHub network failures concisely after retries in the poll alert', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const h = host()
+      h.store.threads.save({ key: 'github:7', ref: { source: 'github', id: '7' }, createdAt: '2026-09-01T00:00:00Z',
+        lastAt: new Date().toISOString(), subscriptions: ['t'], correlated: [], pending: [], meta: { number: 7, isPr: false, title: 'Login fails' } })
+      const calls: string[] = []
+      vi.spyOn(h.commands, 'run').mockImplementation(async (_program, args) => {
+        calls.push(args[1]!)
+        if (args[1]!.includes('/notifications')) return 'HTTP/2.0 200 OK\r\nX-Poll-Interval: 60\r\n\r\n[]'
+        throw commandError({ stderr: 'Get "https://api.github.com/repos/acme/widgets/issues/7/comments?per_page=100&since=2026-09-01T00:00:00.000Z": net/http: TLS handshake timeout', code: 1 })
+      })
+      const round = pollRound(h)
+      const failure = round.then(() => undefined, (error: unknown) => error)
+      await vi.advanceTimersByTimeAsync(3_000)
+      const error = await failure
+      expect(error).toMatchObject({ message: '1 GitHub reads failed: github:7: Get "https://api.github.com/repos/acme/widgets/issues/7/comments": net/http: TLS handshake timeout (after 3 attempts)' })
+      expect(calls.filter(path => path.includes('issues/7/comments'))).toHaveLength(3)
+      expect(h.store.threads.get('github:7')!.meta.pollError).toBe('Get "https://api.github.com/repos/acme/widgets/issues/7/comments": net/http: TLS handshake timeout (after 3 attempts)')
+      expect(pollFailure(3, 3, error)).toMatchObject({ state: 'error', code: 'pollFailures',
+        values: { count: '3', error: '1 GitHub reads failed: github:7: Get "https://api.github.com/repos/acme/widgets/issues/7/comments": net/http: TLS handshake timeout (after 3 attempts)' } })
+      h.store.close()
     } finally { vi.useRealTimers() }
   })
   it('reports a failure that escapes the polling loop as its health instead of an unhandled rejection', async () => {
@@ -1184,7 +1232,10 @@ it('reports GitHub as failing only after the configured number of consecutive fa
   const eof = new Error('Get "https://api.github.com/x": EOF')
   expect(pollFailure(1, 3, eof)).toBeUndefined()
   expect(pollFailure(2, 3, eof)).toBeUndefined()
-  expect(pollFailure(3, 3, eof)).toEqual({ state: 'error', detail: '3 consecutive failed polls; last: Error: Get "https://api.github.com/x": EOF', code: 'pollFailures', values: { count: '3', error: 'Error: Get "https://api.github.com/x": EOF' } })
+  expect(pollFailure(3, 3, eof)).toEqual({ state: 'error', detail: '3 consecutive failed polls; last: Get "https://api.github.com/x": EOF', code: 'pollFailures', values: { count: '3', error: 'Get "https://api.github.com/x": EOF' } })
+  const retried = new CliError('Get "https://api.github.com/repos/acme/widgets/pulls/82/comments?per_page=100&since=1": EOF', undefined, 1, undefined, 3)
+  expect(pollFailure(3, 3, retried)).toMatchObject({ state: 'error',
+    values: { error: 'Get "https://api.github.com/repos/acme/widgets/pulls/82/comments": EOF (after 3 attempts)' } })
   expect(githubKind.schema.parse({})).toEqual({ repository: '', cli: '', pollSeconds: 60, failuresBeforeError: 3, observeIssues: false,
     observePulls: false, observeComments: false, observeCi: false })
 })
