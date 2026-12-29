@@ -12,23 +12,40 @@ const TIMEOUT_MS = 90_000
  * Source channels and pollers inspect its code to distinguish deleted conversations from retryable failures.
  */
 export class CliError extends Error {
-  constructor(message: string, readonly code?: number, readonly exitCode?: number) { super(message) }
+  constructor(message: string, readonly code?: number, readonly exitCode?: number, readonly response?: string) { super(message) }
 }
-/** Extracts a sanitized error from a failed subprocess without echoing argv, which may contain message text. */
+/** Extracts a sanitized error from a failed subprocess without echoing argv, which may contain message text; keeps stdout so callers can read HTTP response headers. */
 export function commandError(error: unknown, program = 'command'): Error {
   if (error instanceof Error && error.name === 'AbortError') return error
   const exitCode = error && typeof error === 'object' && 'code' in error && typeof error.code === 'number' ? error.code : undefined
+  const stdout = error && typeof error === 'object' && 'stdout' in error && typeof error.stdout === 'string' ? error.stdout : ''
   if (error && typeof error === 'object' && 'stderr' in error && typeof error.stderr === 'string') {
     const stderr = error.stderr.trim()
     let parsed: { error?: { code?: number; message?: string } } | undefined
     try { parsed = JSON.parse(stderr.slice(stderr.indexOf('{'))) as typeof parsed }
     catch { /* Non-JSON CLI diagnostics are retained below. */ }
     const code = parsed?.error?.code
-    if (parsed?.error?.message) return new CliError(`${parsed.error.message}${code ? ` (${code})` : ''}`, code, exitCode)
+    if (parsed?.error?.message) return new CliError(`${parsed.error.message}${code ? ` (${code})` : ''}`, code, exitCode, stdout)
     // `gh` exits non-zero on HTTP errors (such as `gh: Not Found (HTTP 404)`) and on `gh: HTTP 304`, which ETag polling relies on.
-    if (stderr) return new CliError(stderr.slice(0, 2000), Number(/\bHTTP (\d{3})\b/.exec(stderr)?.[1]) || undefined, exitCode)
+    if (stderr) return new CliError(stderr.slice(0, 2000), Number(/\bHTTP (\d{3})\b/.exec(stderr)?.[1]) || undefined, exitCode, stdout)
   }
-  return new CliError(`${basename(program)} ${ended(error)}`, undefined, exitCode)
+  return new CliError(`${basename(program)} ${ended(error)}`, undefined, exitCode, stdout)
+}
+/** A rate-limit refusal from GitHub, with the time it said to retry when the response carried one. */
+export interface RateLimit { retryAt?: number }
+const RATE_LIMIT = /(?:API rate limit exceeded|secondary rate limit|abuse detection mechanism)/i
+/** Recognizes GitHub API primary and secondary rate-limit responses and reads their retry time from included response headers. */
+export function rateLimit(error: unknown): RateLimit | undefined {
+  if (!(error instanceof CliError) || (error.code !== 403 && error.code !== 429) || !RATE_LIMIT.test(error.message)) return undefined
+  const headers = error.response ?? ''
+  const retry = Number(/^retry-after:\s*(\d+)/im.exec(headers)?.[1])
+  const reset = Number(/^x-ratelimit-reset:\s*(\d+)/im.exec(headers)?.[1])
+  const retryAt = Number.isFinite(retry) && retry > 0 ? Date.now() + retry * 1000 : Number.isFinite(reset) && reset > 0 ? reset * 1000 : undefined
+  return retryAt === undefined ? {} : { retryAt }
+}
+/** Reads one header value from an included HTTP response's header block, case-insensitively. */
+export function header(headers: string, name: string): string | undefined {
+  return new RegExp(`^${name}:\\s*(.+)$`, 'im').exec(headers)?.[1]?.trim()
 }
 function ended(error: unknown): string {
   const { killed, signal, code } = (error ?? {}) as { killed?: boolean; signal?: string | null; code?: unknown }
@@ -90,6 +107,18 @@ export class Commands {
   async pages<T>(item: z.ZodType<T>, path: string, tally?: Tally): Promise<T[]> {
     const pages = z.array(z.array(z.unknown())).parse(await this.gh(['api', this.path(path), '--paginate', '--slurp']))
     return validItems(item, pages.flat(), tally)
+  }
+  /**
+   * Calls the GitHub API with its response headers included, so polling can send conditional requests and read rate-limit
+   * reset times. Returns undefined when GitHub answers 304 Not Modified; failures keep the response on the CliError.
+   */
+  async apiWithHeaders(path: string, ...flags: string[]): Promise<{ headers: string; body: string } | undefined> {
+    let raw: string
+    try { raw = await this.run(this.deployment.github.cli, ['api', this.path(path), '--include', ...flags]) }
+    catch (error) { if (error instanceof CliError && error.code === 304) return undefined; throw error }
+    const split = raw.search(/\r?\n\r?\n/)
+    if (split < 0) throw new Error('GitHub returned no HTTP headers')
+    return { headers: raw.slice(0, split), body: raw.slice(split).trim() }
   }
   private path(path: string): string {
     const outside = /^\/|^[a-z]+:|(^|\/)\.\.?(\/|\?|$)/i.test(path)

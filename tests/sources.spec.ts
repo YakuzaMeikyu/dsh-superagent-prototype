@@ -8,18 +8,19 @@ import { runFeishu } from '../src/sources/feishu-loops.ts'
 import { commentTrigger, githubAddress, githubChannel, issueTrigger, type GithubComment, type GithubIssue } from '../src/sources/github-trigger.ts'
 import { claimPull, observePull, pullEndNotices, pullOf, ticketBranch, type Pull } from '../src/sources/github-pull.ts'
 import { ciCounts, ciFact, ciSummary } from '../src/sources/github-read.ts'
-import { apply as applyGithub, githubKind, pollFailure, pollRound } from '../src/sources/github.ts'
+import { apply as applyGithub, githubKind, pollFailure, pollRound, RateLimitError } from '../src/sources/github.ts'
 import { pollThreads as pollGithubThreads } from '../src/sources/github.ts'
 import { SourceRegistry } from '../src/sources/registry.ts'
 import { cursorAt, POLL_HORIZON_MS } from '../src/sources/poll.ts'
 import { Store } from '../src/app/store.ts'
-import { Commands, commandError } from '../src/infra/commands.ts'
+import { Commands, commandError, rateLimit } from '../src/infra/commands.ts'
 import { HealthBoard } from '../src/infra/health.ts'
 import { testDeployment } from './fixtures/deployment.ts'
 import { SettingsSchema, settingsPolicy } from '../src/policy.ts'
 import { sourceContextOf, type SourceContextDeps } from '../src/app/source-context.ts'
 import { SetupError, type SetupProblem } from '../src/setup.ts'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -73,7 +74,7 @@ const notification = (number: number, kind: 'issues' | 'pulls' = 'issues') => ({
   repository: { full_name: 'acme/widgets' }, subject: { url: `https://api.github.com/repos/acme/widgets/${kind}/${number}`,
     type: kind === 'pulls' ? 'PullRequest' : 'Issue', title: '' } })
 const refused = (status: number, text: string) => commandError({ stderr: `gh: ${text} (HTTP ${status})`, code: 1 })
-/** Stubs `gh api` calls against `acme/widgets` and returns the requested paths in order. */
+/** Stubs `gh api` calls against `acme/widgets` and returns the requested paths in order; an included response carries an ETag of the route value and answers 304 while the value is unchanged. */
 function github(h: ReturnType<typeof host>, routes: Record<string, unknown>): string[] {
   const reads: string[] = []
   vi.spyOn(h.commands, 'run').mockImplementation(async (_program, args) => {
@@ -83,11 +84,18 @@ function github(h: ReturnType<typeof host>, routes: Record<string, unknown>): st
     const route = routes[path] ?? (path.endsWith('/check-runs') ? { check_runs: [] } : list)
     const value: unknown = typeof route === 'function' ? (route as () => unknown)() : route
     if (value instanceof Error) throw value
-    if (args.includes('--include')) return `HTTP/2.0 200 OK\r\nX-Poll-Interval: 60\r\n\r\n${JSON.stringify(value)}`
+    if (args.includes('--include')) {
+      const etag = `"${createHash('sha1').update(JSON.stringify(value)).digest('hex')}"`
+      if (args.includes(`If-None-Match: ${etag}`)) throw refused(304, 'Not Modified')
+      return `HTTP/2.0 200 OK\r\nX-Poll-Interval: 60\r\nETag: ${etag}\r\n\r\n${JSON.stringify(value)}`
+    }
     return JSON.stringify(args.includes('--slurp') ? [value] : value)
   })
   return reads
 }
+/** A GitHub rate-limit refusal carrying the reset headers of an included response. */
+const limited = (reset: number, message = 'gh: API rate limit exceeded for user ID 308202872 (HTTP 403)') =>
+  commandError({ stderr: message, code: 1, stdout: `HTTP/2.0 403 Forbidden\r\nX-RateLimit-Reset: ${reset}\r\n\r\n` })
 const bare = (reads: string[]) => reads.map(path => path.split('?')[0])
 describe('feishu source', () => {
   it('registers its kind without a bot, and names on its health what setup still needs', async () => {
@@ -494,6 +502,39 @@ describe('github source', () => {
     expect(h.store.threads.get('github:7')!.meta).toMatchObject({ title: 'Fix the margin', label: '#7 Fix the margin', facts: { number: { value: '#7' } } })
     h.store.close()
   })
+  it('sends ETags for unchanged Thread reads, so they cost no rate limit, and reads a new comment at a stable read position', async () => {
+    const h = host()
+    h.store.threads.save({ key: 'github:7', ref: { source: 'github', id: '7' }, createdAt: '2026-09-01T00:00:00Z',
+      lastAt: new Date().toISOString(), subscriptions: ['t'], correlated: [], pending: [], meta: { number: 7, isPr: true, title: 'Fix the margin' } })
+    const comment = (id: number, at: string, body: string) => ({ id, body, user: { login: 'alice', type: 'User' },
+      html_url: `https://github.com/acme/widgets/pull/7#issuecomment-${id}`, created_at: at, updated_at: at })
+    const routes: Record<string, unknown> = { 'pulls/7': openPull(7), 'issues/7/comments': [], 'pulls/7/comments': [], 'pulls/7/reviews': [] }
+    const reads = github(h, routes)
+    const lastArgs = (path: string) => vi.mocked(h.commands.run).mock.calls
+      .filter(([, args]) => args[1]!.split('?')[0]!.replace(/^repos\/acme\/widgets\//, '') === path).at(-1)![1]
+    const conditional = (path: string) => lastArgs(path).some(arg => arg.startsWith('If-None-Match: '))
+    await pollGithubThreads(h)
+    expect(bare(reads)).toEqual(['pulls/7', 'issues/7/comments', 'pulls/7/comments', 'pulls/7/reviews'])
+    expect(h.store.get('github-poll:7')).toMatchObject({ pull: { etag: expect.any(String) }, conversation: { since: '2026-09-01T00:00:00Z' } })
+    // Nothing changed: every read carries its ETag, gets 304, and stores no Trigger.
+    await pollGithubThreads(h)
+    for (const path of ['pulls/7', 'issues/7/comments', 'pulls/7/comments', 'pulls/7/reviews']) expect(conditional(path)).toBe(true)
+    expect(h.receive).not.toHaveBeenCalled()
+    // A new inline comment changes only that list; its Trigger is stored and the read position moves to it.
+    routes['pulls/7/comments'] = [comment(5, '2026-09-01T02:00:00Z', 'please also fix the footer')]
+    await pollGithubThreads(h)
+    expect(h.receive.mock.calls.map(([trigger]) => trigger.text)).toEqual(['please also fix the footer'])
+    expect(h.store.get('github-cursor:7')).toBe(cursorAt('2026-09-01T02:00:00Z'))
+    // The moved read position changes the comment URLs once; the next read stores ETags there and is conditional again.
+    await pollGithubThreads(h)
+    for (const path of ['pulls/7', 'issues/7/comments', 'pulls/7/comments', 'pulls/7/reviews'])
+      expect(conditional(path)).toBe(path === 'pulls/7' || path === 'pulls/7/reviews')
+    h.receive.mockClear()
+    await pollGithubThreads(h)
+    for (const path of ['pulls/7', 'issues/7/comments', 'pulls/7/comments', 'pulls/7/reviews']) expect(conditional(path)).toBe(true)
+    expect(h.receive).not.toHaveBeenCalled()
+    h.store.close()
+  })
   it('polls a subscribed Thread for two weeks after the Ticket that follows it ended', async () => {
     const h = host()
     const day = 24 * 3600_000
@@ -839,6 +880,87 @@ describe('github source', () => {
       await until(4)
       await vi.waitFor(() => expect(flaky.value.health.github).toMatchObject({ state: 'error', code: 'pollFailures', values: { count: '2' } }))
       await flaky.stop()
+      run.mockRestore()
+    } finally { vi.useRealTimers() }
+  })
+  it('stops a round at the first rate-limit refusal and names the reset time, without failing Thread reads', async () => {
+    const h = host()
+    h.store.set('github-since', '2026-09-08T00:00:00.000Z')
+    const thread = (number: number) => h.store.threads.save({ key: `github:${number}`, ref: { source: 'github', id: String(number) },
+      createdAt: '2026-09-01T00:00:00Z', lastAt: new Date().toISOString(), subscriptions: ['t'], correlated: [], pending: [],
+      meta: { number, isPr: false, title: 'Login fails' } })
+    thread(7); thread(8)
+    const reset = Math.floor(Date.now() / 1000) + 180
+    const reads: string[] = []
+    vi.spyOn(h.commands, 'run').mockImplementation(async (_program, args) => {
+      reads.push(args[1]!)
+      if (args[1]!.includes('/issues/7/comments')) throw limited(reset)
+      return 'HTTP/2.0 200 OK\r\nX-Poll-Interval: 60\r\n\r\n[]'
+    })
+    const failure = await pollRound(h).then(() => undefined, (error: unknown) => error)
+    expect(failure).toBeInstanceOf(RateLimitError)
+    expect(failure).toMatchObject({ retryAt: reset * 1000 + 1000 })
+    // The round stops at the refused read: the next Thread is not read and the refused Thread gets no poll error.
+    expect(reads.filter(path => path.includes('/comments'))).toHaveLength(1)
+    expect(h.store.threads.get('github:7')!.meta).not.toHaveProperty('pollError')
+    expect(h.store.threads.get('github:8')!.meta).not.toHaveProperty('pollError')
+    h.store.close()
+  })
+  it('stops a round when a notified Issue read hits the rate limit, before reading repository streams or Threads', async () => {
+    const h = host()
+    h.store.set('github-since', '2026-09-08T00:00:00.000Z')
+    const reset = Math.floor(Date.now() / 1000) + 90
+    const reads: string[] = []
+    vi.spyOn(h.commands, 'run').mockImplementation(async (_program, args) => {
+      reads.push(args[1]!)
+      if (args[1]!.includes('/notifications')) return `HTTP/2.0 200 OK\r\nX-Poll-Interval: 60\r\n\r\n${JSON.stringify([notification(12)])}`
+      if (args[1]!.endsWith('/issues/12')) throw limited(reset)
+      return 'HTTP/2.0 200 OK\r\n\r\n[]'
+    })
+    await expect(pollRound(h)).rejects.toBeInstanceOf(RateLimitError)
+    expect(reads.map(path => path.split('?')[0])).toEqual(['repos/acme/widgets/notifications', 'repos/acme/widgets/issues/12'])
+    expect(h.store.get('github-retry')).toBeUndefined()
+    h.store.close()
+  })
+  it('reads rate-limit reset and retry times from included response headers, and falls back when absent', () => {
+    const headers = (value: string) => commandError({ stderr: 'gh: API rate limit exceeded for user ID 1 (HTTP 403)', code: 1,
+      stdout: `HTTP/2.0 403 Forbidden\r\n${value}\r\n\r\n` })
+    expect(rateLimit(headers('X-RateLimit-Reset: 1798508414'))).toEqual({ retryAt: 1798508414000 })
+    expect(rateLimit(headers('Retry-After: 30'))).toEqual({ retryAt: expect.any(Number) })
+    expect(rateLimit(commandError({ stderr: 'gh: You have exceeded a secondary rate limit (HTTP 429)', code: 1 }))).toEqual({})
+    expect(rateLimit(refused(404, 'Not Found'))).toBeUndefined()
+  })
+  it('pauses the poll loop until the rate-limit reset and reports a warning instead of a failed-poll error', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    try {
+      const start = Date.parse('2026-12-29T01:00:00.000Z')
+      vi.setSystemTime(start)
+      const reset = Math.floor(start / 1000) + 120
+      let calls = 0
+      const run = vi.spyOn(Commands.prototype, 'run').mockImplementation(async () => {
+        calls += 1
+        if (calls === 1) throw limited(reset)
+        return 'HTTP/2.0 200 OK\r\nX-Poll-Interval: 60\r\n\r\n[]'
+      })
+      const board = new HealthBoard()
+      const settings = SettingsSchema.parse({ sources: { github: { enabled: true, config: { failuresBeforeError: 1 } } } })
+      const sources = new SourceRegistry(() => settings, board)
+      healthOf.set(sources, board)
+      const value = host({ sources })
+      const disposers: (() => unknown)[] = []
+      applyGithub({ orchestrator: value, effect: (effect: () => () => unknown) => { disposers.push(effect()) } } as never)
+      const until = new Date(reset * 1000 + 1000).toISOString()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(value.health.github).toMatchObject({ state: 'paused', code: 'rateLimited', values: { until } })
+      // Still waiting for the reset: no failed-poll error is reported and no further request is made.
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(calls).toBe(1)
+      expect(value.health.github).toMatchObject({ state: 'paused', code: 'rateLimited' })
+      await vi.advanceTimersByTimeAsync(61_000)
+      await vi.waitFor(() => expect(value.health.github).toMatchObject({ state: 'ready' }))
+      expect(calls).toBeGreaterThanOrEqual(2)
+      for (const dispose of disposers) await dispose()
+      value.store.close()
       run.mockRestore()
     } finally { vi.useRealTimers() }
   })

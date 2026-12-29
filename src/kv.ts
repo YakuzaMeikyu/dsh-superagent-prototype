@@ -6,7 +6,7 @@ import type { PromptVersion } from './app/prompts.ts'
 import type { SettingsVersion } from './app/store.ts'
 import type { SessionUsageRecord } from './app/usage.ts'
 import type { SettingsSave } from './policy.ts'
-import type { Retry } from './sources/github.ts'
+import type { GithubPollState, Retry } from './sources/github.ts'
 
 /** Key of a KV record whose value has type `V`; a plain string represents an untyped key. */
 export type Key<V> = string & { readonly __value?: V }
@@ -54,11 +54,13 @@ export const KV = {
   sources: { labels: family<Record<string, string>, [source: string]>('source-labels:') },
   /**
    * GitHub Source: notification cursor and pending retries; per-Issue/PR read cursor shared by notification and polled reads;
-   * per-stream cursor, start times by kind, and ETag; default-branch CI state; and per-PR CI fingerprint, last reported
-   * fingerprint and time, and revision (`revision` counts reported CI changes so each produces a distinct Trigger ID).
+   * per-stream cursor, start times by kind, and ETag; per-Issue/PR conditional-read ETags and cached pull request;
+   * default-branch CI state; and per-PR CI fingerprint, last reported fingerprint and time, and revision (`revision`
+   * counts reported CI changes so each produces a distinct Trigger ID).
    */
   github: { since: record<string>('github-since'), retries: record<Record<string, Retry>>('github-retry'),
     cursor: family<string, [number: number]>('github-cursor:'),
+    poll: family<GithubPollState, [number: number]>('github-poll:'),
     stream: family<{ since: string; started: Record<string, string>; etag?: string }, [stream: string]>('github-stream:'),
     branchCi: record<{ branch?: string; failures?: string[]; revision: number }>('github-branch-ci'),
     ci: family<{ fingerprint: string; revision: number; notifiedFingerprint?: string; notifiedAt?: string }, [number: number]>('github-ci:') },
