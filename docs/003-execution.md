@@ -195,6 +195,8 @@ Relays to the main Session keep their order, and so do notices; a failed one hol
 
 The GitHub Source reads each Issue, pull request and Thread on its own: a failed read keeps its error on its Thread, is read again on the next poll, and counts towards an error of the Source, which it reports after three failed polls in a row by default; any successful poll resets the count.
 
+A GitHub read that fails at the network layer, such as an EOF or a TLS handshake timeout, is attempted three times with a one-second and then a two-second wait before it counts as failed; HTTP status errors and writes are not repeated. When a poll still fails, the Source's state and the Thread name each failed read briefly, without URL query strings, and say how many attempts the read made.
+
 GitHub answers 404 also when the agent lost access to a private repository, so a 404 is retried.
 
 A notified Issue or pull request whose reads keep failing is dropped a day after its first failed read, and at once when GitHub reports it as deleted; it then no longer fails the poll, its Thread keeps the error, and the Source's state names it.
