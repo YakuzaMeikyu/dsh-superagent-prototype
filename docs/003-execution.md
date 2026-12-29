@@ -201,6 +201,10 @@ A notified Issue or pull request whose reads keep failing is dropped a day after
 
 Its read position stays where it was, so a later notification or a poll of its Thread reads what the failed reads missed.
 
+Thread polls of pulls and comments send the ETag of their last read while the read position is unchanged; GitHub answers 304 for an unchanged list and charges no rate limit for it. A changed list is read in full and the read position steps to just before its newest item, so repeated polls stay conditional and overlapping items are deduplicated by Trigger ID.
+
+When GitHub refuses a read for its rate limit, the round stops at once instead of counting every remaining read as a failure; the Source reports a paused warning with the reset time, waits for it, and then polls again. A rate-limit refusal is not a failed poll and does not count towards the error threshold.
+
 The Feishu event consumer reports every failure, and polling of subscribed topics keeps each failure on its Thread.
 
 A malformed item in a GitHub list or a Feishu page is skipped, and the Source's state counts it.
