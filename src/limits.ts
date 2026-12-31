@@ -15,4 +15,5 @@ export const LIMITS = {
   currencySymbol: 16,
   intakeTimezone: 64,
   intakeWindows: 12,
+  intakeHolidays: 366,
 } as const

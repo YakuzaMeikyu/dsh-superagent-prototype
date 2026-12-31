@@ -101,14 +101,22 @@ it('saves intake hours as its own block without changing the Policy version, and
   const { settings, store } = h.runtime
   const before = policyVersion(store.settings())
   const windows = [{ days: [1, 2, 3, 4, 5], start: '09:00', end: '18:00' }]
+  const normalized = [{ days: [1, 2, 3, 4, 5], allDay: false, start: '09:00', end: '18:00' }]
   const saved = await settings.save('intake', { mode: 'scheduled', timezone: 'Asia/Shanghai', windows }, store.blockRevision('intake'), 'panel')
   expect(saved).toMatchObject({ saved: true, policy_changed: false, restarting: false })
-  expect(store.settings().intake).toEqual({ mode: 'scheduled', timezone: 'Asia/Shanghai', windows })
+  expect(store.settings().intake).toEqual({ mode: 'scheduled', timezone: 'Asia/Shanghai', windows: normalized, holidays: [],
+    autoHolidays: false, holidayMode: 'closed' })
   expect(policyVersion(store.settings())).toBe(before)
   expect(settings.view().intake).toMatchObject({ revision: saved.revision, value: { mode: 'scheduled' } })
   await expect(settings.save('intake', { mode: 'scheduled', timezone: 'Asia/Shanghai', windows: [] },
     store.blockRevision('intake'), 'panel')).rejects.toThrow()
   await expect(settings.save('intake', { mode: 'scheduled', timezone: 'Asia/Shanghai', windows: [{ days: [1], start: '09:00', end: '09:00' }] },
     store.blockRevision('intake'), 'panel')).rejects.toThrow()
-  expect(store.settings().intake).toEqual({ mode: 'scheduled', timezone: 'Asia/Shanghai', windows })
+  expect(store.settings().intake).toEqual({ mode: 'scheduled', timezone: 'Asia/Shanghai', windows: normalized, holidays: [],
+    autoHolidays: false, holidayMode: 'closed' })
+  const withHolidays = { mode: 'scheduled', timezone: 'Asia/Shanghai',
+    windows: [{ days: [6, 7], allDay: true }], holidays: ['2026-10-01'], autoHolidays: false, holidayMode: 'open' }
+  await settings.save('intake', withHolidays, store.blockRevision('intake'), 'panel')
+  expect(store.settings().intake).toEqual({ ...withHolidays, windows: [{ days: [6, 7], allDay: true }] })
+  expect(policyVersion(store.settings())).toBe(before)
 })

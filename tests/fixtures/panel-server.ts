@@ -12,6 +12,7 @@ import type { TicketUsageView } from '../../src/app/usage.ts'
 import { SETUP_FIELDS } from '../../src/deployment.ts'
 import { AlertConfigSchema, EvalConfigSchema, ExecutorConfigSchema, PolicyConfigSchema, PricingConfigSchema, SettingsSchema } from '../../src/policy.ts'
 import { IntakeConfigSchema, intakeStatus, processingPaused } from '../../src/intake.ts'
+import { fallbackCnHolidayCalendar, type CnHolidayCalendar } from '../../src/cn-holidays.ts'
 import { SetupError, type SetupCode } from '../../src/setup.ts'
 import { feishuChannel } from '../../src/sources/feishu-trigger.ts'
 import { githubChannel } from '../../src/sources/github-trigger.ts'
@@ -86,6 +87,7 @@ export interface PanelServer {
   joinError?: string
   settings: Settings; revisions: Record<string, number>
   now?: () => number
+  holidayCalendar?: CnHolidayCalendar
   prompts: PromptsView
   tickets: { open: TicketRow[]; ended: TicketRow[] }; ticketDetails: Record<string, TicketPageView>
   threads: ThreadRow[]
@@ -154,7 +156,8 @@ function sourceStatuses(): SourceStatusRow[] {
 }
 const stateView = (): StateView => ({
   setup: server.setup, load: { running: server.setup.problem ? 0 : 2, queued: 0, maxWorkers: server.settings.executor.maxWorkers },
-  masterId: 'master', paused: server.settings.paused, intake: intakeStatus(server.settings.intake, server.now?.()),
+  masterId: 'master', paused: server.settings.paused,
+  intake: { ...intakeStatus(server.settings.intake, server.now?.()), holidayCalendar: server.holidayCalendar ?? fallbackCnHolidayCalendar() },
   health: {},
 })
 const settingsView = (): ApiResponse<'GET settings'> => ({
@@ -353,6 +356,7 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
     server.revisions.pause = (server.revisions.pause ?? 0) + 1
     return { paused: body.paused }
   } },
+  'POST intake/holidays/refresh': { answer: () => ({ calendar: server.holidayCalendar ?? fallbackCnHolidayCalendar() }) },
   'PUT settings/:block': { body: true, answer: ({ params: { block }, body }) => {
     const source = block.startsWith('source:') ? KINDS.find(kind => `source:${kind.kind}` === block) : undefined
     if (!['policy', 'eval', 'executor', 'alerts', 'pricing', 'intake'].includes(block) && !source) return block.startsWith('source:') ? refuse(404, 'Source not found')

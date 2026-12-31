@@ -215,7 +215,7 @@ describe('revalidate and version', () => {
   })
   it('changes the Policy version for rules, accept mode and the Sources\' parts, not for pause, concurrency, models or Source configuration', () => {
     const version = setup().version
-    expect(setup({ ...base, paused: true, intake: { mode: 'scheduled', timezone: 'UTC', windows: [{ days: [1], start: '09:00', end: '18:00' }] }, executor: { ...base.executor, maxWorkers: 9 }, eval: { ...base.eval, timeoutSeconds: 300 }, alerts: { ...base.alerts, enabled: true, minTokensPerSecond: 10 }, sources: { ...base.sources, github: { enabled: true, config: { pollSeconds: 600 } } } }).version).toBe(version)
+    expect(setup({ ...base, paused: true, intake: { mode: 'scheduled', timezone: 'UTC', windows: [{ days: [1], allDay: false, start: '09:00', end: '18:00' }], holidays: [], autoHolidays: false, holidayMode: 'closed' }, executor: { ...base.executor, maxWorkers: 9 }, eval: { ...base.eval, timeoutSeconds: 300 }, alerts: { ...base.alerts, enabled: true, minTokensPerSecond: 10 }, sources: { ...base.sources, github: { enabled: true, config: { pollSeconds: 600 } } } }).version).toBe(version)
     expect(setup({ ...base, sources: { feishu: feishuSource({ chats: [], directMessages: false }) } }).version).toBe(version)
     expect(setup({ ...base, eval: { ...base.eval, mode: 'off' } }).version).not.toBe(version)
     expect(setup({ ...base, policy: { ...base.policy, sources: { ...base.policy.sources, github: { allowed: [], admission: {} } } } }).version).not.toBe(version)
@@ -500,5 +500,16 @@ describe('intake schedule', () => {
     expect(settingsPolicy(scheduled, sources, Date.parse('2026-01-05T08:59:00Z')).paused).toBe(true)
     expect(settingsPolicy({ ...scheduled, paused: true }, sources, Date.parse('2026-01-05T09:00:00Z')).paused).toBe(true)
     expect(settingsPolicy(base, sources, Date.parse('2026-01-05T08:59:00Z')).paused).toBe(false)
+  })
+  it('applies holiday exceptions from settings and the synced calendar', () => {
+    const closed = SettingsSchema.parse({ ...base, intake: { mode: 'scheduled', timezone: 'UTC',
+      windows: [{ days: [1], start: '09:00', end: '18:00' }], holidays: ['2026-01-05'], holidayMode: 'closed' } })
+    expect(settingsPolicy(closed, sources, Date.parse('2026-01-05T10:00:00Z')).paused).toBe(true)
+    expect(settingsPolicy({ ...closed, intake: { ...closed.intake, holidayMode: 'open' } }, sources,
+      Date.parse('2026-01-05T20:00:00Z')).paused).toBe(false)
+    const auto = SettingsSchema.parse({ ...base, intake: { mode: 'scheduled', timezone: 'UTC',
+      windows: [{ days: [1], start: '09:00', end: '18:00' }], autoHolidays: true, holidayMode: 'closed' } })
+    expect(settingsPolicy(auto, sources, Date.parse('2026-01-05T10:00:00Z'), ['2026-01-05']).paused).toBe(true)
+    expect(settingsPolicy(auto, sources, Date.parse('2026-01-05T10:00:00Z')).paused).toBe(false)
   })
 })

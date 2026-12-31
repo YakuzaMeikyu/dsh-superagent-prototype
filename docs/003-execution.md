@@ -237,7 +237,7 @@ A person's message to an ended Ticket waits: the first pass after the pause resu
 
 An Eval in progress does not expire during a pause; its deadline moves later by the pause's length.
 
-The intake schedule is configured in the Execution settings as always open or as scheduled weekly windows, each with weekdays, a start and an end clock time, and an IANA timezone; a window whose end is earlier than its start crosses midnight. Entering a window or switching to always lets the next pass start the backlog. A person's pause stays in effect during open windows until a person resumes it.
+The intake schedule is configured in the Execution settings as always open or as scheduled weekly windows, each with weekdays, either a start and an end clock time or an all-day window, and an IANA timezone; a window whose end is earlier than its start crosses midnight. A holiday date, from the manually listed YYYY-MM-DD dates or from the Chinese public holidays synced when automatic holidays are on, follows the holiday rule for the whole local day: open all day or closed all day. Entering a window or switching to always lets the next pass start the backlog. A person's pause stays in effect during open windows until a person resumes it.
 ### Invalid configuration
 
 A stored Source configuration that its kind rejects disables that Source instance.

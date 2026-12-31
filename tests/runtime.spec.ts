@@ -971,6 +971,29 @@ it('holds new work outside the intake windows and starts the backlog when the ne
   } finally { vi.useRealTimers() }
 })
 
+it('applies all-day windows and Chinese holiday exceptions from the synced calendar', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2027-01-01T02:00:00Z') })
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('not found', { status: 404 })))
+  try {
+    const friday = [{ days: [5], allDay: false, start: '09:00', end: '18:00' }]
+    await runtime.settings.save('intake', { mode: 'scheduled', timezone: 'Asia/Shanghai', windows: friday, holidays: [],
+      autoHolidays: true, holidayMode: 'closed' }, runtime.store.blockRevision('intake'), 'panel')
+    const holidayClosed = (await api('GET', 'state')).body as { intake: { open: boolean; holidays: string[] } }
+    expect(holidayClosed.intake).toMatchObject({ open: false })
+    expect(holidayClosed.intake.holidays).toContain('2027-01-01')
+    await runtime.settings.save('intake', { mode: 'scheduled', timezone: 'Asia/Shanghai', windows: friday, holidays: [],
+      autoHolidays: true, holidayMode: 'open' }, runtime.store.blockRevision('intake'), 'panel')
+    expect(((await api('GET', 'state')).body as { intake: { open: boolean } }).intake.open).toBe(true)
+    vi.setSystemTime(Date.parse('2027-01-09T02:00:00Z'))
+    await runtime.settings.save('intake', { mode: 'scheduled', timezone: 'Asia/Shanghai',
+      windows: [{ days: [6, 7], allDay: true }], holidays: [], autoHolidays: false, holidayMode: 'closed' },
+      runtime.store.blockRevision('intake'), 'panel')
+    const weekend = (await api('GET', 'state')).body as { intake: { open: boolean; next: { at: string; open: boolean } | null } }
+    expect(weekend.intake).toMatchObject({ open: true,
+      next: { at: '2027-01-10T16:00:00.000Z', open: false } })
+  } finally { vi.unstubAllGlobals(); vi.useRealTimers() }
+})
+
 it('runs setup again while the Feishu bot check failed, and restores the process environment when git fails its check', async () => {
   answers[`${BOT()} config strict-mode`] = 'strict-mode: off (source: profile)'
   const next = await restart()

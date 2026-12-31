@@ -1,0 +1,374 @@
+schema_version: 1
+acceptance:
+  kind: feature
+  id: intake-holidays
+  title: "intake 全天窗口与中国法定节假日例外的生效状态及日历同步生命周期"
+  ref: "feat 1ae3c3c（基线 7ae859d）"
+machines:
+  - id: intake-effective-open
+    title: "intake 生效状态：always、窗口、all-day 与节假日 closed/open 例外"
+    audience: "提交者 / 验收者"
+    summary: "IntakeConfigSchema 校验后，intakeOpenAt 如何以 mode、窗口（含 allDay）和合并节假日的 holidayMode 决定当天是否接单。"
+    direction: LR
+    initial: always-open
+    states:
+      - id: always-open
+        label: "始终开启（always）"
+        note: "mode=always；intakeOpenAt 直接返回 true，节假日不参与判定，nextIntakeChange 为 null；默认配置处于此状态"
+        tone: success
+      - id: window-open
+        label: "窗口开启（scheduled）"
+        note: "mode=scheduled 且今日不命中合并节假日期；当前本地时间落在某个定时窗口或 allDay 窗口内"
+        tone: info
+      - id: window-closed
+        label: "窗口关闭（scheduled）"
+        note: "mode=scheduled 且今日不命中合并节假日期；当前本地时间不在任何窗口内"
+        tone: warning
+      - id: holiday-closed
+        label: "节假日全天关闭"
+        note: "mode=scheduled；今日本地日期命中合并节假日期且 holidayMode=closed；忽略窗口，整天 open=false"
+        tone: danger
+      - id: holiday-open
+        label: "节假日全天开放"
+        note: "mode=scheduled；今日本地日期命中合并节假日期且 holidayMode=open；忽略窗口，整天 open=true"
+        tone: success
+    transitions:
+      - from: always-open
+        to: window-open
+        event: "保存合法 intake 为 scheduled"
+        guard: "schema 通过；今日不命中合并节假日期；当前本地时间在某个窗口（含 allDay）内"
+        action: "Settings.save 写入 intake；processingPaused 改为按窗口计算，当前 open=true"
+      - from: always-open
+        to: window-closed
+        event: "保存合法 intake 为 scheduled"
+        guard: "schema 通过；今日不命中合并节假日期；当前本地时间不在任何窗口内"
+        action: "Settings.save 写入 intake；处理立即按窗口挂起，当前 open=false"
+      - from: always-open
+        to: holiday-closed
+        event: "保存合法 intake 为 scheduled 且今日命中节假日"
+        guard: "schema 通过；今日在 manual 或 autoHolidays 合并的日历中；holidayMode=closed"
+        action: "写入 intake；intakeOpenAt 在窗口判定前返回 false，整天 open=false"
+      - from: always-open
+        to: holiday-open
+        event: "保存合法 intake 为 scheduled 且今日命中节假日"
+        guard: "schema 通过；今日在合并节假日期中；holidayMode=open"
+        action: "写入 intake；intakeOpenAt 在窗口判定前返回 true，整天 open=true"
+      - from: always-open
+        to: always-open
+        event: "保存合法 intake 为 always"
+        guard: "schema 通过（timezone、窗口与节假日仍校验后保存）"
+        action: "写入或无变化直接返回；处理保持开启，节假日与窗口不参与判定"
+      - from: always-open
+        to: always-open
+        event: "保存非法 intake 配置被拒绝"
+        guard: "非法时区/周几/时钟、allDay 与 start/end 冲突、start=end、scheduled 无窗口、非法/重复节假日日期、超过上限或 holidayMode 非法等 schema 错误"
+        action: "Zod 抛错；配置与处理状态保持不变"
+      - from: window-open
+        to: always-open
+        event: "保存合法 intake 为 always"
+        guard: "schema 通过且 mode=always"
+        action: "写入 intake；处理保持开启，nextIntakeChange 返回 null"
+      - from: window-open
+        to: window-closed
+        event: "窗口结束边界到达，或保存合法 scheduled 配置"
+        guard: "当前不命中节假日；定时窗口到达 end（start 含 end 不含），或 allDay 窗口在本地午夜结束；或新配置当前不覆盖任何窗口"
+        action: "intakeOpenAt 转为 false；next 给出下一个开/关边界"
+      - from: window-open
+        to: holiday-closed
+        event: "本地日期进入命中节假日，或保存使今日命中 holidayMode=closed 的配置"
+        guard: "scheduled；今日在合并节假日期中；holidayMode=closed"
+        action: "节假日判断优先于窗口；整天 open=false"
+      - from: window-open
+        to: holiday-open
+        event: "本地日期进入命中节假日，或保存使今日命中 holidayMode=open 的配置"
+        guard: "scheduled；今日在合并节假日期中；holidayMode=open"
+        action: "节假日判断优先于窗口；整天 open=true，窗口在节假日不生效"
+      - from: window-open
+        to: window-open
+        event: "保存合法 scheduled 配置"
+        guard: "当前不命中节假日且新配置仍覆盖当前本地时间"
+        action: "写入或无变化直接返回；处理保持开启"
+      - from: window-open
+        to: window-open
+        event: "保存非法 intake 配置被拒绝"
+        guard: "窗口、节假日日期、时区或 holidayMode 等 schema 校验失败"
+        action: "Zod 抛错；配置与处理状态保持不变"
+      - from: window-closed
+        to: always-open
+        event: "保存合法 intake 为 always"
+        guard: "schema 通过且 mode=always"
+        action: "写入 intake；处理立即恢复为始终开启"
+      - from: window-closed
+        to: window-open
+        event: "窗口开始边界到达，或保存合法 scheduled 配置"
+        guard: "当前不命中节假日；定时窗口到达 start，或 allDay 窗口在本地午夜开始；或新配置当前覆盖某个窗口"
+        action: "intakeOpenAt 转为 true；Passes 后续轮询/requestPass 启动到期 backlog"
+      - from: window-closed
+        to: holiday-closed
+        event: "本地日期进入命中节假日，或保存使今日命中 holidayMode=closed 的配置"
+        guard: "scheduled；今日在合并节假日期中；holidayMode=closed"
+        action: "节假日判断优先于窗口；整天保持 open=false"
+      - from: window-closed
+        to: holiday-open
+        event: "本地日期进入命中节假日，或保存使今日命中 holidayMode=open 的配置"
+        guard: "scheduled；今日在合并节假日期中；holidayMode=open"
+        action: "节假日判断优先于窗口；整天 open=true"
+      - from: window-closed
+        to: window-closed
+        event: "保存合法 scheduled 配置"
+        guard: "当前不命中节假日且新配置仍不覆盖当前本地时间"
+        action: "写入或无变化直接返回；处理保持按窗口挂起"
+      - from: window-closed
+        to: window-closed
+        event: "保存非法 intake 配置被拒绝"
+        guard: "窗口、节假日日期、时区或 holidayMode 等 schema 校验失败"
+        action: "Zod 抛错；配置与处理状态保持不变"
+      - from: holiday-closed
+        to: always-open
+        event: "保存合法 intake 为 always"
+        guard: "schema 通过且 mode=always"
+        action: "写入 intake；节假日例外不再参与判定，处理始终开启"
+      - from: holiday-closed
+        to: window-open
+        event: "节假日日期结束或保存配置移除今日节假日"
+        guard: "节假日最后一天的本地午夜后（或保存后）今日不再命中节假日，且当前时间落在某个窗口内"
+        action: "intakeOpenAt 由节假日判定回到窗口判定，open=true"
+      - from: holiday-closed
+        to: window-closed
+        event: "节假日日期结束或保存配置移除今日节假日"
+        guard: "今日不再命中节假日，且当前时间不在任何窗口内"
+        action: "intakeOpenAt 回到窗口判定，open=false"
+      - from: holiday-closed
+        to: holiday-open
+        event: "保存合法 intake 切换 holidayMode=open"
+        guard: "schema 通过；今日仍命中合并节假日期；新 holidayMode=open"
+        action: "写入 intake；intakeOpenAt 立即返回 true，整天开放"
+      - from: holiday-closed
+        to: holiday-closed
+        event: "保存合法配置仍命中节假日，或本地日期进入连续下一个节假日"
+        guard: "scheduled；今日仍在合并节假日期中且 holidayMode=closed；或本地午夜进入下一个仍命中的节假日日期"
+        action: "配置/日期更新；整天保持 open=false"
+      - from: holiday-closed
+        to: holiday-closed
+        event: "保存非法 intake 配置被拒绝"
+        guard: "窗口、节假日日期、时区或 holidayMode 等 schema 校验失败"
+        action: "Zod 抛错；配置与节假日状态保持不变"
+      - from: holiday-open
+        to: always-open
+        event: "保存合法 intake 为 always"
+        guard: "schema 通过且 mode=always"
+        action: "写入 intake；节假日例外不再参与判定，处理始终开启"
+      - from: holiday-open
+        to: window-open
+        event: "节假日日期结束或保存配置移除今日节假日"
+        guard: "今日不再命中节假日，且当前时间落在某个窗口内"
+        action: "intakeOpenAt 回到窗口判定，open=true"
+      - from: holiday-open
+        to: window-closed
+        event: "节假日日期结束或保存配置移除今日节假日"
+        guard: "今日不再命中节假日，且当前时间不在任何窗口内"
+        action: "intakeOpenAt 回到窗口判定，open=false"
+      - from: holiday-open
+        to: holiday-closed
+        event: "保存合法 intake 切换 holidayMode=closed"
+        guard: "schema 通过；今日仍命中合并节假日期；新 holidayMode=closed"
+        action: "写入 intake；intakeOpenAt 立即返回 false，整天关闭"
+      - from: holiday-open
+        to: holiday-open
+        event: "保存合法配置仍命中节假日，或本地日期进入连续下一个节假日"
+        guard: "scheduled；今日仍在合并节假日期中且 holidayMode=open；或本地午夜进入下一个仍命中的节假日日期"
+        action: "配置/日期更新；整天保持 open=true"
+      - from: holiday-open
+        to: holiday-open
+        event: "保存非法 intake 配置被拒绝"
+        guard: "窗口、节假日日期、时区或 holidayMode 等 schema 校验失败"
+        action: "Zod 抛错；配置与节假日状态保持不变"
+    notes:
+      - "processingPaused = settings.paused || !intakeOpenAt(intake, now)；intakeOpenAt 先检查 mode=always 并返回 true，所以 always 模式下节假日日期不参与判定，nextIntakeChange 也返回 null。"
+      - "scheduled 判定顺序：按配置的 IANA timezone 取本地日期；今日命中 resolved holidays 时直接返回 holidayMode === 'open'（全天生效）；否则用任一周窗口判定。"
+      - "定时窗口 start 含、end 不含；end < start 表示跨午夜并在次日 end 结束；allDay:true 的窗口要求不提供 start/end，并按本地 weekday 全天生效（本地 00:00 开启、次日 00:00 关闭）。"
+      - "resolved holidays 由 intakeConfigWithHolidays 计算：仅当 autoHolidays=true 且 calendarDates 非空时取手动 holidays 与日历日期的去重排序并集；autoHolidays=false 时忽略同步日历。"
+      - "保存时 schema 校验：scheduled 至少 1 窗口；窗口 days 为 1..7 的非空不重复数组；时钟 00:00–23:59；定时窗口 start≠end；allDay 与 start/end 互斥；holidays 为不重复真实 YYYY-MM-DD 且 ≤366 个；timezone 有效 IANA 且 ≤64；holidayMode 为 closed/open；窗口 ≤12 个；strict 拒绝未知字段。"
+      - "nextIntakeChange 只在 open 翻转时返回边界；搜索地平线在存在 resolved holidays 时为 400 天，否则 14 天；窗口重叠或对内边界不翻转时不产生 next，暂停/恢复与状态视图只消费 open 与 next。"
+  - id: holiday-calendar-sync
+    title: "中国法定节假日日历同步：fresh、stale partial failure、回退与重试"
+    audience: "提交者 / 验收者"
+    summary: "CnHolidayService.get(force) 对 NateScarlet/holiday-cn 的 Y-1/Y/Y+1 年拉取、缓存、部分失败、旧缓存回退、内置回退与重试窗口。"
+    direction: LR
+    initial: cold
+    states:
+      - id: cold
+        label: "未同步（无缓存）"
+        note: "服务无 cache 且 lastAttemptAt=0；KV 为空时 readIntakeCalendar 返回内置回退列表；peek()=null"
+        tone: neutral
+      - id: syncing
+        label: "同步中（inflight）"
+        note: "refresh(now) 并行请求三个北京年份；inflight 存在时所有 get 共享同一 Promise"
+        tone: info
+      - id: fresh
+        label: "缓存新鲜（fresh）"
+        note: "cache 存在、lastError=null、lastStale=false 且 now-fetchedAt<ttlMs(6h)；get() 直接返回缓存"
+        tone: success
+      - id: stale-partial
+        label: "部分失败（stale partial）"
+        note: "至少一年成功且 dates 非空，但存在 failed 年；失败年份沿用旧 cache.byYear；stale=true 且带 error"
+        tone: warning
+      - id: stale-cache
+        label: "旧缓存保留（stale cache）"
+        note: "本轮没有任何成功日期但旧 cache 存在；保留旧日历，stale=true 且带 error"
+        tone: warning
+      - id: fallback
+        label: "内置回退列表"
+        note: "本轮没有任何成功日期且无旧 cache；返回 CN_HOLIDAY_FALLBACK_DATES，fallback=true、stale=true、fetchedAt=null"
+        tone: danger
+    transitions:
+      - from: cold
+        to: syncing
+        event: "触发同步（自动或强制）"
+        guard: "无 inflight；自动触发要求非 worker 且 autoHolidays=true；POST intake/holidays/refresh 为 force，不看 autoHolidays"
+        action: "refresh(now)：设置 lastAttemptAt=now 并并行请求 now 的北京年 Y-1、Y、Y+1"
+      - from: cold
+        to: cold
+        event: "自动触发被跳过且未调用 get()"
+        guard: "worker 角色或 autoHolidays=false；requestHolidaySync 直接返回"
+        action: "服务保持无 cache、peek()=null；状态视图的 holidayCalendar 仍为内置回退"
+      - from: syncing
+        to: fresh
+        event: "拉取完成且无失败年"
+        guard: "至少一年 status=ok 且 dates 非空；failures.length=0（404/410 记为 unavailable，不算 failed）"
+        action: "写入 cache（byYear/dates/years/fetchedAt=now）；lastError=null、lastStale=false；syncHolidays 在 JSON 变化时写 KV"
+      - from: syncing
+        to: stale-partial
+        event: "拉取完成但部分年份失败"
+        guard: "fetched.length>0 且合并 dates 非空；failures.length>0（网络异常、超时、非 2xx、JSON 或 payload 无效）"
+        action: "成功年份用新数据、失败年复用旧 cache.byYear；lastError 记录失败年信息、lastStale=true；返回 stale 日历并写 KV"
+      - from: syncing
+        to: stale-cache
+        event: "拉取完成且无任何成功日期"
+        guard: "fetched 为空或合并 dates 为空；旧 cache 存在"
+        action: "不覆盖 cache；lastError 记录失败年信息或数据源未提供年份，lastStale=true；返回旧日历 stale=true"
+      - from: syncing
+        to: fallback
+        event: "拉取完成且无任何成功日期"
+        guard: "fetched 为空或合并 dates 为空；旧 cache 不存在"
+        action: "lastError 记录失败原因、lastStale=true；返回内置回退列表（fallback=true、fetchedAt=null），不写 cache"
+      - from: syncing
+        to: syncing
+        event: "同步期间再次 get()（含 force）"
+        guard: "inflight 非空"
+        action: "返回同一 inflight Promise；不发起第二轮请求"
+      - from: fresh
+        to: fresh
+        event: "非 force get() 命中新鲜缓存"
+        guard: "lastError=null、lastStale=false 且 now-fetchedAt<ttlMs"
+        action: "直接返回 cache，不请求也不刷新 fetchedAt；syncHolidays 的 JSON 相同则跳过 KV 写入"
+      - from: fresh
+        to: syncing
+        event: "TTL 到期后的非 force get()，或强制刷新"
+        guard: "force=true，或 now-fetchedAt>=ttlMs"
+        action: "进入 refresh；lastAttemptAt=now"
+      - from: stale-partial
+        to: stale-partial
+        event: "重试窗口内非 force get()"
+        guard: "now-lastAttemptAt<min(ttlMs, 5min)"
+        action: "返回 stale cache（stale=true、lastError 保留），不请求"
+      - from: stale-partial
+        to: syncing
+        event: "重试窗口到期后的 get()，或强制刷新"
+        guard: "force=true，或 now-lastAttemptAt>=min(ttlMs, 5min)"
+        action: "重新并行请求三个年份"
+      - from: stale-cache
+        to: stale-cache
+        event: "重试窗口内非 force get()"
+        guard: "now-lastAttemptAt<min(ttlMs, 5min)"
+        action: "返回旧 cache（stale=true、lastError 保留），不请求"
+      - from: stale-cache
+        to: syncing
+        event: "重试窗口到期后的 get()，或强制刷新"
+        guard: "force=true，或 now-lastAttemptAt>=min(ttlMs, 5min)"
+        action: "重新并行请求三个年份"
+      - from: fallback
+        to: fallback
+        event: "重试窗口内非 force get()"
+        guard: "无 cache 且 now-lastAttemptAt<min(ttlMs, 5min)"
+        action: "返回 fallbackCalendar(lastError)（内置列表、fallback=true、stale=true），不请求"
+      - from: fallback
+        to: syncing
+        event: "重试窗口到期后的 get()，或强制刷新"
+        guard: "无 cache 且（force=true 或 now-lastAttemptAt>=min(ttlMs, 5min)）"
+        action: "重新并行请求三个年份"
+    notes:
+      - "get(force)：inflight 存在时先返回同一 Promise；非 force 时先检查 fresh，再检查重试窗口 min(ttlMs, 5min)；force 跳过这两项直接 refresh。"
+      - "refresh 的目标年份为 now 的北京年 Y 的 Y-1、Y、Y+1（按 UTC+8 取年）；每年份按 urlTemplates 顺序尝试（先 cdn.jsdelivr.net，再 raw.githubusercontent.com）。"
+      - "每年份 fetch 状态：ok（2xx 且 payload 的 year 匹配、days 为数组，只保留 isOffDay=true 且为真实日期的日期）；unavailable（404/410 且无硬错误）；failed（非 2xx、网络异常、超时、JSON 或格式无效）。"
+      - "成功年份写入 cache.byYear；失败/不可用年份沿用旧 cache.byYear 中该年的数据；只有合并去重排序后的 dates 非空才更新 cache 的 fetchedAt。"
+      - "fetched.length>0 且 dates 非空：failures 为空得到 fresh；否则得到 stale-partial。没有任何成功日期：有旧 cache 得到 stale-cache，否则得到 fallback。"
+      - "syncHolidays 仅在 JSON 与 KV 不同时调用 store.set(KV.intake.holidays, calendar)；readIntakeCalendar 在 KV 为空时返回 fallbackCnHolidayCalendar('中国法定节假日尚未同步，当前使用内置回退列表')，其中 dates 为内置列表。"
+  - id: auto-holidays-application
+    title: "autoHolidays 应用层：开启合并同步日历，关闭时忽略已存日历"
+    audience: "提交者 / 验收者"
+    summary: "autoHolidays 开关如何决定 intake 是否把手动节假日与 readIntakeCalendar 的日期合并，以及同步触发、强制刷新与后台写入的关系。"
+    direction: LR
+    initial: auto-off
+    states:
+      - id: auto-off
+        label: "自动节假日关闭"
+        note: "intake.autoHolidays=false（默认）；resolved holidays 仅手动列表，同步日历被忽略；自动同步直接返回"
+        tone: warning
+      - id: auto-on
+        label: "自动节假日开启"
+        note: "intake.autoHolidays=true；resolved holidays=手动列表与 readIntakeCalendar().dates 的去重排序并集（含内置回退或 stale 日历）"
+        tone: success
+    transitions:
+      - from: auto-off
+        to: auto-off
+        event: "保存合法 intake 且 autoHolidays 保持 false"
+        guard: "schema 通过；手动节假日、窗口或 holidayMode 可变化"
+        action: "写入或无变化直接返回；resolved holidays 仅手动列表；变化保存后 host.holidays() 仍因 autoHolidays=false 直接返回"
+      - from: auto-off
+        to: auto-off
+        event: "POST intake/holidays/refresh 强制刷新"
+        guard: "路由被调用（面板仅在 autoHolidays=true 时显示按钮）；syncHolidays(true) 不检查 autoHolidays"
+        action: "KV 日历被 fresh/stale/fallback 结果更新；intake 合并结果不变，仍忽略同步日期"
+      - from: auto-off
+        to: auto-on
+        event: "保存合法 intake 且 autoHolidays 由 false 变为 true"
+        guard: "schema 通过且配置实际变化（无变化时 save 提前返回，不触发同步）"
+        action: "写入 intake；host.holidays() → requestHolidaySync 在非 worker 触发非 force 同步；立即用当前 readIntakeCalendar（KV 或内置回退）合并日期"
+      - from: auto-on
+        to: auto-off
+        event: "保存合法 intake 且 autoHolidays 由 true 变为 false"
+        guard: "schema 通过且配置实际变化"
+        action: "写入 intake；resolved holidays 回到手动列表；此后自动同步直接返回；KV 中已存日历保留"
+      - from: auto-on
+        to: auto-on
+        event: "保存合法 intake 且 autoHolidays 保持 true"
+        guard: "schema 通过且配置实际变化；手动节假日、窗口或 holidayMode 可变化"
+        action: "写入 intake；重新合并手动列表与日历日期；保存后 requestHolidaySync 受 TTL 与重试窗口约束（非 force）"
+      - from: auto-on
+        to: auto-on
+        event: "自动同步完成或强制刷新完成后写入 KV"
+        guard: "非 worker；get() 返回结果与 KV 中已有日历的 JSON 不同"
+        action: "store.set(KV.intake.holidays, calendar)；新 dates 立即参与合并与 open/next 计算；如今日新命中节假日则按 holidayMode 全天处理"
+      - from: auto-on
+        to: auto-on
+        event: "同步结果与 KV 相同或同步被 TTL/重试窗口抑制"
+        guard: "syncHolidays 比较 JSON 相同，或 get() 直接返回缓存且未更新 KV"
+        action: "KV 不写入；resolved holidays 保持不变"
+      - from: auto-off
+        to: auto-off
+        event: "保存非法 intake 配置被拒绝"
+        guard: "节假日日期非真实 YYYY-MM-DD 或重复或超过 366、窗口 schema、timezone、holidayMode 或其他 schema 错误"
+        action: "Zod 抛错；配置、合并结果与 KV 保持不变"
+      - from: auto-on
+        to: auto-on
+        event: "保存非法 intake 配置被拒绝"
+        guard: "节假日日期非真实 YYYY-MM-DD 或重复或超过 366、窗口 schema、timezone、holidayMode 或其他 schema 错误"
+        action: "Zod 抛错；配置、合并结果与 KV 保持不变"
+    notes:
+      - "默认 intake 为 autoHolidays=false、holidays=[]、holidayMode=closed，因此初始处于 auto-off，自动同步不触发。"
+      - "intakeConfigWithHolidays：仅当 autoHolidays=true 且 calendarDates.length>0 时取 [...new Set([...holidays, ...calendarDates])].sort()；否则原样返回。readIntakeCalendar 在 KV 为空时返回内置回退列表，所以 auto-on 下尚未同步时也会立即应用回退日期。"
+      - "自动同步触发点：control/all 角色 initialize() 启动一次并设置 6h interval；Settings.save('intake') 在配置实际变化并保存后调用 host.holidays()；requestHolidaySync 在 worker 或 autoHolidays=false 时直接返回；无变化保存提前返回，不触发同步。"
+      - "POST intake/holidays/refresh 调用 refreshHolidays() → syncHolidays(true) → holidayService.get(true)，绕过 TTL 与重试窗口且不检查 autoHolidays；fresh、stale 或 fallback 结果都会经 syncHolidays 写入 KV.intake.holidays。"
+      - "同步日期来源可以是 fresh、stale-partial、stale-cache 或内置 fallback；四者都带非空 dates，因此 auto-on 时都参与节假日合并与 open 判定。"
+      - "stateView 返回 intakeStatus(settings.intake, Date.now(), calendar.dates) 与 calendar 本身；worker 的 processingPaused 同样读取 readIntakeCalendar 的已存日历，但 worker 不主动同步。"

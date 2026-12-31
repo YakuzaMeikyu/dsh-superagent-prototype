@@ -40,7 +40,7 @@ it('lists Tickets under Execution by who they wait on, with the Executor state a
 
 it('shows scheduled intake status and the next boundary, and opens intake settings from the status page', async () => {
   server.settings = { ...server.settings, intake: { mode: 'scheduled', timezone: 'Asia/Shanghai',
-    windows: [{ days: [1], start: '09:00', end: '18:00' }] } }
+    windows: [{ days: [1], allDay: false, start: '09:00', end: '18:00' }], holidays: [], autoHolidays: false, holidayMode: 'closed' } }
   server.now = () => Date.parse('2027-01-04T00:00:00Z')
   await mount()
   await click(zh['tab.execution'])
@@ -55,7 +55,7 @@ it('shows scheduled intake status and the next boundary, and opens intake settin
 
 it('shows an open scheduled window with when it closes', async () => {
   server.settings = { ...server.settings, intake: { mode: 'scheduled', timezone: 'Asia/Shanghai',
-    windows: [{ days: [1], start: '09:00', end: '18:00' }] } }
+    windows: [{ days: [1], allDay: false, start: '09:00', end: '18:00' }], holidays: [], autoHolidays: false, holidayMode: 'closed' } }
   server.now = () => Date.parse('2027-01-04T01:00:00Z')
   await mount()
   await click(zh['tab.execution'])
@@ -84,12 +84,39 @@ it('configures scheduled intake hours with the switch, timezone and weekly windo
   await click(find(zh.intakeRemoveWindow.replace('{index}', '2')))
   expect(all('.dt-intake-window')).toHaveLength(1)
   await click(zh.save)
-  const saved = { mode: 'scheduled', timezone: 'UTC', windows: [{ days: [2, 3, 4, 5, 6, 7], start: '08:30', end: '17:45' }] }
+  const saved = { mode: 'scheduled', timezone: 'UTC',
+    windows: [{ days: [2, 3, 4, 5, 6, 7], allDay: false, start: '08:30', end: '17:45' }],
+    holidays: [], autoHolidays: false, holidayMode: 'closed' }
   expect(server.requests.find(request => request.path === 'settings/intake')?.body).toMatchObject({ value: saved })
   expect(server.settings.intake).toEqual(saved)
   await click(find(zh.intakeScheduled))
   await click(zh.save)
   expect(server.settings.intake).toEqual({ ...saved, mode: 'always' })
+})
+
+it('configures all-day windows and holiday exceptions', async () => {
+  await mount()
+  await click(zh['tab.execution'])
+  await click(find(zh['tab.settings'], '.dt-status-head button'))
+  await click(find(zh.intakeScheduled))
+  const dayPill = (day: number) => [...document.querySelector('.dt-intake-window')!
+    .querySelectorAll('.dt-intake-days .dt-pill')][day - 1] as HTMLElement
+  for (const day of [1, 2, 3, 4, 5]) await click(dayPill(day))
+  await click([...document.querySelector('.dt-intake-window')!.querySelectorAll('.dt-pill')]
+    .find(element => element.textContent === zh.intakeAllDay) as HTMLElement)
+  expect(text()).toContain(zh.intakeAllDayHint)
+  expect(document.querySelectorAll('.dt-intake-window input[type="time"]')).toHaveLength(0)
+  await click(find(zh.intakeAutoHolidays))
+  expect(text()).toContain(zh.intakeHolidayFallback)
+  expect(text()).toContain(zh.intakeHolidayCalendar.replace('{count}', '62').replace('{source}', 'NateScarlet/holiday-cn')
+    .replace('{time}', zh.intakeHolidayNever))
+  await type(field<HTMLSelectElement>(zh.intakeHolidayMode), 'open')
+  await type(field<HTMLTextAreaElement>(zh.intakeHolidayDates), '2026-10-01\n2026-10-02')
+  await click(zh.save)
+  const saved = { mode: 'scheduled', timezone: 'Asia/Shanghai', windows: [{ days: [6, 7], allDay: true }],
+    holidays: ['2026-10-01', '2026-10-02'], autoHolidays: true, holidayMode: 'open' }
+  expect(server.requests.find(request => request.path === 'settings/intake')?.body).toMatchObject({ value: saved })
+  expect(server.settings.intake).toEqual(saved)
 })
 
 it('stops an open Ticket from its page after confirmation', async () => {
