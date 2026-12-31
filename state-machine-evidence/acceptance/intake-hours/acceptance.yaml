@@ -1,0 +1,152 @@
+schema_version: 1
+acceptance:
+  kind: feature
+  id: intake-hours
+  title: "intake 接单时段：always、每周计划窗口与手动暂停"
+machines:
+  - id: intake-processing
+    title: "intake 处理开关：always、窗口与手动暂停"
+    audience: "提交者 / 验收者"
+    summary: "processingPaused = settings.paused || !intakeOpenAt(intake, now)；保存 intake、窗口边界与手动暂停/恢复如何改变处理状态。"
+    direction: LR
+    initial: always-open
+    states:
+      - id: always-open
+        label: "始终开启（always）"
+        note: "intake.mode=always 且 paused=false；intakeOpenAt 恒为 true，默认配置即处于此状态"
+        tone: success
+      - id: window-open
+        label: "窗口开启（scheduled）"
+        note: "intake.mode=scheduled 且 paused=false；当前本地时区时间落在任一周窗口内"
+        tone: info
+      - id: window-closed
+        label: "窗口关闭（scheduled）"
+        note: "intake.mode=scheduled 且 paused=false；当前本地时区时间不落在任何窗口内"
+        tone: warning
+      - id: manual-paused
+        label: "手动暂停"
+        note: "settings.paused=true；覆盖 always 与 scheduled 的窗口判定，模式与窗口保持不变"
+        tone: danger
+    transitions:
+      - from: always-open
+        to: window-open
+        event: "保存 intake 为 scheduled"
+        guard: "配置合法且 intakeOpenAt(now)=true"
+        action: "写入 intake；不改变 paused 与 Policy 版本"
+      - from: always-open
+        to: window-closed
+        event: "保存 intake 为 scheduled"
+        guard: "配置合法且 intakeOpenAt(now)=false"
+        action: "写入 intake；新的 Eval、派发、投递与回复立即挂起"
+      - from: always-open
+        to: always-open
+        event: "保存 intake 为 always"
+        guard: "配置合法；timezone 与已有窗口仍须通过校验"
+        action: "校验并保存 intake；无变化则直接返回；处理保持开启"
+      - from: window-open
+        to: always-open
+        event: "保存 intake 为 always"
+        guard: "配置合法且 mode=always"
+        action: "写入 intake；处理立即恢复为始终开启"
+      - from: window-closed
+        to: always-open
+        event: "保存 intake 为 always"
+        guard: "配置合法且 mode=always"
+        action: "写入 intake；处理立即恢复为始终开启"
+      - from: window-open
+        to: window-open
+        event: "保存 intake 为 scheduled"
+        guard: "配置合法且新窗口覆盖当前时间"
+        action: "校验并保存 intake；无变化则直接返回；处理保持开启"
+      - from: window-open
+        to: window-closed
+        event: "保存 intake 为 scheduled"
+        guard: "配置合法且新窗口不覆盖当前时间"
+        action: "写入 intake；处理立即按窗口挂起"
+      - from: window-closed
+        to: window-open
+        event: "保存 intake 为 scheduled"
+        guard: "配置合法且新窗口覆盖当前时间"
+        action: "写入 intake；处理立即按窗口恢复"
+      - from: window-closed
+        to: window-closed
+        event: "保存 intake 为 scheduled"
+        guard: "配置合法且新窗口不覆盖当前时间"
+        action: "校验并保存 intake；无变化则直接返回；处理保持按窗口挂起"
+      - from: window-open
+        to: window-closed
+        event: "窗口关闭边界到达"
+        guard: "mode=scheduled 且 paused=false；nextIntakeChange 给出 open=false"
+        action: "挂起新的 Eval、派发、投递与回复"
+      - from: window-closed
+        to: window-open
+        event: "窗口开启边界到达"
+        guard: "mode=scheduled 且 paused=false；nextIntakeChange 给出 open=true"
+        action: "Passes 下一轮 evaluateDue 启动到期 backlog 的评估与派发"
+      - from: always-open
+        to: manual-paused
+        event: "手动暂停（POST executor/pause）"
+        guard: "请求 paused=true 且当前 paused=false"
+        action: "写 paused=true；通知并 requestPass"
+      - from: window-open
+        to: manual-paused
+        event: "手动暂停（POST executor/pause）"
+        guard: "请求 paused=true 且当前 paused=false"
+        action: "写 paused=true；通知并 requestPass"
+      - from: window-closed
+        to: manual-paused
+        event: "手动暂停（POST executor/pause）"
+        guard: "请求 paused=true 且当前 paused=false"
+        action: "写 paused=true；通知并 requestPass"
+      - from: manual-paused
+        to: always-open
+        event: "手动恢复（POST executor/pause）"
+        guard: "请求 paused=false 且 intake.mode=always"
+        action: "写 paused=false；requestPass 恢复处理"
+      - from: manual-paused
+        to: window-open
+        event: "手动恢复（POST executor/pause）"
+        guard: "请求 paused=false、mode=scheduled 且当前在窗口内"
+        action: "写 paused=false；按窗口继续处理"
+      - from: manual-paused
+        to: window-closed
+        event: "手动恢复（POST executor/pause）"
+        guard: "请求 paused=false、mode=scheduled 且当前在窗口外"
+        action: "写 paused=false；仍按窗口挂起"
+      - from: manual-paused
+        to: manual-paused
+        event: "暂停期间保存合法 intake 配置"
+        guard: "schema 通过；paused=true 保持不变"
+        action: "校验并保存 intake（无变化则直接返回）；处理仍由手动暂停挂起"
+      - from: manual-paused
+        to: manual-paused
+        event: "暂停期间窗口边界打开或关闭"
+        guard: "paused=true"
+        action: "状态保持 manual-paused；仅 next 边界更新"
+      - from: always-open
+        to: always-open
+        event: "保存非法 intake 配置被拒绝"
+        guard: "非法时区/周几/时钟、start=end、scheduled 无窗口或其他 schema 错误"
+        action: "Zod 抛错；配置与状态保持不变"
+      - from: window-open
+        to: window-open
+        event: "保存非法 intake 配置被拒绝"
+        guard: "非法时区/周几/时钟、start=end、scheduled 无窗口或其他 schema 错误"
+        action: "Zod 抛错；配置与状态保持不变"
+      - from: window-closed
+        to: window-closed
+        event: "保存非法 intake 配置被拒绝"
+        guard: "非法时区/周几/时钟、start=end、scheduled 无窗口或其他 schema 错误"
+        action: "Zod 抛错；配置与状态保持不变"
+      - from: manual-paused
+        to: manual-paused
+        event: "保存非法 intake 配置被拒绝"
+        guard: "非法时区/周几/时钟、start=end、scheduled 无窗口或其他 schema 错误"
+        action: "Zod 抛错；paused 与状态保持不变"
+    notes:
+      - "processingPaused = settings.paused || !intakeOpenAt(intake, now)；手动暂停叠加在任何 mode 与窗口之上，保存 intake（包括 always）不会清除它。"
+      - "intakeOpenAt 按 timezone 的本地时间判断：start 含、end 不含；end 早于 start 表示跨午夜；nextIntakeChange 只在 open 翻转时返回边界。"
+      - "暂停时 Sources 继续记录 Trigger 与线程 pending；Engine 不启动新 Eval、不唤醒待派发 Ticket，Outbox 与 Executor 的投递/回复额度为 0。"
+      - "窗口打开后 Passes 定时轮询、以及手动恢复/保存触发的 requestPass 调用 evaluateDue 启动 backlog：窗口外到达的 Trigger 留在 pending，开启后经 pump/idle 被处理并转发。"
+      - "Execution 状态行优先级：setup 未配置 > 手动 paused > scheduled 且 open=false > scheduled 且 open=true > always 运行；intake.next 按配置时区显示下次开/关。"
+      - "默认配置为 mode=always、timezone=Asia/Shanghai、windows=[]，所以初始为 always-open；setup 未配置时 runtime.paused() 额外为 true，本图不展开 setup。"
