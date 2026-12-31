@@ -31,4 +31,9 @@ PNG/SVG/HTML 由 render 生成，不入 git；PR 审核请查看 PR 附件中的
 
 ## PR 附件链接
 
-待贴 PR 后回填
+- PR #19：https://github.com/YakuzaMeikyu/dsh-superagent-prototype/pull/19
+- 证据评论：https://github.com/YakuzaMeikyu/dsh-superagent-prototype/pull/19#issuecomment-8254982060
+- `dsh-verify-flow.png`：https://github.com/user-attachments/assets/281c3639-0773-4445-859d-5e6a4887bafb
+- `dsh-verify-flow.svg`：https://github.com/user-attachments/assets/99f87e8b-b391-48b3-89f1-a4e4cf76b758
+- `pfk-adoption.png`：https://github.com/user-attachments/assets/f517a3b2-7d76-4b70-9a21-0cea58925272
+- `pfk-adoption.svg`：https://github.com/user-attachments/assets/e6cfd3bd-02c1-4884-9884-129b03a722da
