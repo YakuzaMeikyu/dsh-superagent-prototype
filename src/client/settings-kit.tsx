@@ -107,7 +107,8 @@ function changeText(t: T, change: HistoryChange, sources: SourceView[]): string 
   const shown = (value: unknown) => value === undefined || value === null || value === '' ? t('unsetValue') : typeof value === 'boolean'
     ? t(value ? 'yes' : 'no')
     : change.code === 'mode' ? valueLabel(t, 'mode', String(value))
-      : change.code === 'intakeMode' ? valueLabel(t, 'intakeMode', String(value)) : String(value)
+      : change.code === 'intakeMode' ? valueLabel(t, 'intakeMode', String(value))
+        : change.code === 'intakeHolidayMode' ? valueLabel(t, 'intakeHolidayMode', String(value)) : String(value)
   return t(`change.${change.code}`,
     { items: (change.items ?? []).map(item => source?.labels[item] ?? item).join(t('listSeparator')),
     from: shown(change.from), to: shown(change.to), name: change.name ?? '', source: source ? localized(t, source.title)

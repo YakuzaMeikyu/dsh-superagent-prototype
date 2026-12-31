@@ -135,9 +135,9 @@ Trigger and Thread `meta` belong to the Source. The core does not interpret them
 
 ### Policy
 
-`src/policy.ts` defines settings schemas, authorization and assessment rules. `settingsPolicy(settings, scope, now)` returns a fresh, stateless `Policy` on each use:
+`src/policy.ts` defines settings schemas, authorization and assessment rules. `settingsPolicy(settings, scope, now, calendarDates)` returns a fresh, stateless `Policy` on each use:
 
-- `version`, `paused` and `evalTimeoutMs` describe its current state; `paused` is true when a person paused processing or the intake schedule (`src/intake.ts`) is closed at `now`.
+- `version`, `paused` and `evalTimeoutMs` describe its current state; `paused` is true when a person paused processing or the intake schedule (`src/intake.ts`) is closed at `now`, including synced Chinese public holidays when automatic holidays are on.
 - `gate(trigger, thread, tickets)` returns admission strength and basis.
 - `revalidate(mandate)` checks whether an existing Mandate still holds.
 - `admitsInferred(rules)` permits proactive acceptance only in auto mode with enabled matching rules.
@@ -222,7 +222,9 @@ Its `context`, `read` and `decide` methods serve `orchestrator_eval`, `orchestra
 
 ### Settings
 
-`Settings` (`src/app/settings.ts`) reads and writes revisioned settings blocks. `current` and `view` read them; `save(block, value, revision, origin)` validates a save, including the `intake` schedule; `pause(paused, origin)` changes the separate `paused` setting.
+`Settings` (`src/app/settings.ts`) reads and writes revisioned settings blocks. `current` and `view` read them; `save(block, value, revision, origin)` validates a save, including the `intake` schedule with its all-day windows and holiday exceptions; `pause(paused, origin)` changes the separate `paused` setting.
+
+`src/cn-holidays.ts` fetches the Chinese public-holiday off-days of the adjacent Beijing years from `NateScarlet/holiday-cn`, caches them, and falls back to the built-in 2026–2027 list. The control process stores the active calendar in the shared KV (`src/app/intake-holidays.ts` reads it), so control and worker processes pause and resume on the same holiday dates; the panel's intake settings read its sync state from `GET state` and refresh it through `POST intake/holidays/refresh`.
 
 Every save declares its origin: `panel`, `tool` or `sync`. Only `panel` can change the execution environment or fields listed in `SETUP_FIELDS` (`src/deployment.ts`). The `alerts` block requires an installed Source with a Channel when enabled, and asks a Channel's `notice` target to validate its address.
 
@@ -300,7 +302,8 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/deployment.ts` | The plugin `Config` and `Machine`; `resolveDeployment` and `resolveFeishuBot` read the repository and the accounts from the Source settings, each CLI run as Executor shells run it; `SETUP_FIELDS` lists the Source fields setup reads. The code names no person, account or organization |
 | `src/setup.ts` | Setup problems: `SetupError`, with a code, the place that fixes it and the English text the log, the main Session and the panel share |
 | `src/policy.ts` | The Policy: the settings schemas by block, the Policy version, the gate and Mandate revalidation |
-| `src/intake.ts` | The intake schedule: its settings schema by mode, timezone and weekly windows, timezone-aware open/closed checks (including overnight windows and daylight saving time), the next boundary, and the effective processing pause shared with manual pause |
+| `src/intake.ts` | The intake schedule: its settings schema by mode, timezone, weekly and all-day windows, holiday dates and holiday rule, timezone-aware open/closed checks (including overnight windows, holiday exceptions and daylight saving time), the next boundary, and the effective processing pause shared with manual pause |
+| `src/cn-holidays.ts` | The Chinese public-holiday calendar source: Beijing-year selection, holiday-cn fetch and parsing, cache, retries and the built-in fallback list |
 | `src/admission.ts` | The admission table's values, each cell's options and defaults, shared with the panel |
 | `src/limits.ts` | The limits of the values a person sets, which the settings schemas check and the panel's fields offer |
 | `src/kv.ts` | `KV`: every family of `kv` records with its key, its value's type and its owner, and the `Key` and `Family` types the Store and `SourceContext.state` take |
@@ -332,6 +335,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/versions.ts` | `Versions`: a record kept as numbered snapshots with a pointer to the current one, for the settings and the prompts |
 | `src/app/cache.ts` | `TextCache`: texts kept in memory within a size, the least recently used dropped first |
 | `src/app/settings.ts` | Settings |
+| `src/app/intake-holidays.ts` | Reads the shared Chinese public-holiday calendar for the intake schedule, with the built-in fallback |
 | `src/app/settings-history.ts` | `policyHistory`: each saved settings revision with what it changed from the one before |
 | `src/app/prompts.ts` | Prompts, `builtInParts`, the built-in parts a team may override, and `promptParts`, the order of a role's prompt sections |
 | `src/app/context.ts` | The built-in prompt text, read from `prompts/`, and the transcript entries Sessions read |
@@ -397,7 +401,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/client/settings.tsx` | The Settings tab: the group navigation and the group on screen |
 | `src/client/alerts.tsx` | The throughput alerts settings: thresholds, cooldown, and the configured Channel and address |
 | `src/client/pricing.tsx` | Token pricing settings: the currency symbol and per-million-token off-peak and peak rates per provider/model route |
-| `src/client/intake.tsx` | The intake hours settings: the always/scheduled switch, timezone select, weekly window editor and boundary time formatting |
+| `src/client/intake.tsx` | The intake hours settings: the always/scheduled switch, timezone select, weekly window editor with all-day windows, holiday dates, automatic Chinese holiday sync with its status and holiday rule, and boundary time formatting |
 | `src/client/usage.tsx` | Token and cost formatting for Ticket rows and totals, and the Ticket page's token usage section with the peak/off-peak split |
 | `src/client/settings-kit.tsx` | The building blocks of settings blocks: the settings the stage groups share, `useBlockDraft`, the fields, among them a Source kind's, and the history of saves |
 | `src/client/prompts.tsx` | The Prompts settings: the page owns the view it read and its editor the draft, and the Edit, Full prompt and History tabs render from them; a built-in part's editor shows a changed default and keeps or drops the override |
@@ -442,7 +446,8 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/throughput-alerts.spec.ts` | Throughput alerts: the throughput definition, thresholds, consecutive steps, cooldown, settings validation, and Channel delivery through the Outbox |
 | `tests/usage.spec.ts` | Ticket token usage: folding Session events by route and DeepSeek period, retries and replacements, CNY peak/off-peak pricing and fallback, Ticket aggregation, legacy records, seeding, live observation, and startup backfill |
 | `tests/deepseek-pricing.spec.ts` | The DeepSeek peak schedule: Beijing-time windows, weekdays, holidays, weekends, and the timestamp-to-period classifier |
-| `tests/intake.spec.ts` | The intake schedule: schema limits, timezone and weekday windows, overnight windows, daylight saving time, next boundaries, status and effective pause |
+| `tests/intake.spec.ts` | The intake schedule: schema limits, timezone and weekday windows, all-day windows, holiday dates and rules, auto-synced calendar merging, overnight windows, daylight saving time, next boundaries, status and effective pause |
+| `tests/cn-holidays.spec.ts` | The Chinese public-holiday service: date validation, Beijing-year fetches, off-day parsing, caching, partial failures, and the built-in fallback |
 | `tests/runtime.spec.ts` | The whole application on a simulated DeepSeek Harness host, through tools and HTTP |
 | `tests/tools.spec.ts` | The Sessions' tools: what `orchestrator_read` reads for each role, and the shapes and checks of the other main Session tools |
 | `tests/runtime-concurrency.spec.ts` | Work that overlaps: Triggers during a pass, Tickets that change during deliveries and launches |

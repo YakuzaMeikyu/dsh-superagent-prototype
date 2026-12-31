@@ -179,7 +179,8 @@ export function policyEffects(tickets: readonly Ticket[], old: Settings, now: Se
   }
   return effects
 }
-export function settingsPolicy(settings: Settings, sources: SourceScope, now: number = Date.now()): Policy {
+export function settingsPolicy(settings: Settings, sources: SourceScope, now: number = Date.now(),
+  calendarDates: readonly string[] = []): Policy {
   const version = policyVersion(settings)
   const mode = settings.eval.mode
   const machineGate = (trigger: Trigger): GateResult => {
@@ -201,7 +202,7 @@ export function settingsPolicy(settings: Settings, sources: SourceScope, now: nu
     return { admissible: true, strength: 'inferred', basis: { ...recorded, via: 'admission', cell, observation: { mode } } }
   }
   return {
-    version, paused: processingPaused(settings, now), evalTimeoutMs: settings.eval.timeoutSeconds * 1000,
+    version, paused: processingPaused(settings, now, calendarDates), evalTimeoutMs: settings.eval.timeoutSeconds * 1000,
     gate(trigger: Trigger, thread, tickets) {
       if (!trigger.human) return machineGate(trigger)
       const allowed = allowedSender(settings, trigger.actor)

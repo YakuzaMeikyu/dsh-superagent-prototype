@@ -85,7 +85,7 @@ it('shows paused processing as a system problem with its resume action, and says
 
 it('keeps scheduled intake out of the problems list and explains the closed window on Policy records', async () => {
   server.settings = { ...server.settings, intake: { mode: 'scheduled', timezone: 'UTC',
-    windows: [{ days: [1], start: '09:00', end: '18:00' }] } }
+    windows: [{ days: [1], allDay: false, start: '09:00', end: '18:00' }], holidays: [], autoHolidays: false, holidayMode: 'closed' } }
   server.now = () => Date.parse('2027-01-04T08:00:00Z')
   await mount()
   expect(text()).not.toContain(zh.problemPaused)

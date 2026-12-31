@@ -17,6 +17,8 @@ import { lockSync } from 'proper-lockfile'
 import { Engine, key, reasonText, type EngineForSettings, type ReceiveResult, type Ticket, type Trigger } from '../core/index.ts'
 import { allowedSender, settingsPolicy } from '../policy.ts'
 import { processingPaused } from '../intake.ts'
+import { CnHolidayService, type CnHolidayCalendar } from '../cn-holidays.ts'
+import { readIntakeCalendar } from './intake-holidays.ts'
 import { SourceRegistry } from '../sources/registry.ts'
 import { Commands } from '../infra/commands.ts'
 import type { Deployment, Machine } from '../deployment.ts'
@@ -57,6 +59,7 @@ declare module '@deepseek-ai/cordis' { interface Context { orchestrator: SourceH
 const now = (): string => new Date().toISOString()
 const POOL_TICK_MS = 2000
 const REPLY_WAIT_MS = 3000
+const HOLIDAY_SYNC_MS = 6 * 60 * 60 * 1000
 async function waitReplies(store: Pick<Store, 'receipts'>): Promise<void> {
   const deadline = Date.now() + REPLY_WAIT_MS
   while (store.receipts.waiting().length && Date.now() < deadline) await new Promise(resolve => { setTimeout(resolve, 100) })
@@ -89,6 +92,8 @@ export class Runtime extends Service implements SourceHost {
   private closingFlag = false
   private stopping?: Promise<void>
   private poolLoop?: ReturnType<typeof setInterval>
+  private holidayLoop?: ReturnType<typeof setInterval>
+  private readonly holidayService: CnHolidayService
   private workerStartedAt = ''
   private readonly sourceDeps: SourceContextDeps
   private readonly toolHost: MainToolsHost & ExecutorToolsHost
@@ -110,6 +115,7 @@ export class Runtime extends Service implements SourceHost {
     try {
       const report = (error: unknown) => { ctx.logger.warn('dsh-superagent: %s', String(error)) }
       const store = opened = this.store = new Store(join(machine.stateDir, 'orchestrator.sqlite'), report)
+      this.holidayService = new CnHolidayService()
       const setup = this.setup = new Setup({ context: ctx, machine, lifetime: this.lifetime, restart })
       const deployed = () => setup.configured()
         ? environmentOf({ deployment: setup.deployment, sources: this.sources, settings: store.settings() }) : undefined
@@ -154,7 +160,7 @@ export class Runtime extends Service implements SourceHost {
         tools: (agent, ticket) => ticket ? executorTools(this.toolHost, ticket) : mainTools(this.toolHost, agent) }, controlSide)
       const policyChanged: EngineForSettings['policyChanged'] = (from, to, effects) => { this.engine.policyChanged(from, to, effects) }
       this.settings = new Settings({ store, sources, engine: { policyChanged }, health: board, context: ctx, lifetime: this.lifetime, sessions,
-        sourceHost: this, setup, requestPass: () => { this.passes.request() } })
+        sourceHost: this, setup, holidays: () => { this.requestHolidaySync() }, requestPass: () => { this.passes.request() } })
       this.executor = new DshExecutor({ context: ctx, get engine() { return runtime.engine }, store, effects, health: board.claim('worker'), machine,
         lifetime: this.lifetime, sessions, closing: () => this.closing(), paused: () => this.paused(), environment, sourceLink: link,
         repliedTo: trigger => repliedTo({ store, sources }, trigger) })
@@ -162,7 +168,7 @@ export class Runtime extends Service implements SourceHost {
         settings: () => store.settings(), paused: () => this.paused(), threadContext: trigger => sources.threadContext(trigger),
         deliver: (id, text) => sessions.prompt(masterId, id, text, 'steer'), candidateCard: candidate => candidateCard(links, candidate) }, controlSide)
       const { assessor, executor } = this
-      const policy = () => settingsPolicy(store.settings(), sources)
+      const policy = () => settingsPolicy(store.settings(), sources, Date.now(), readIntakeCalendar(store).dates)
       const engine = this.engine = new Engine({ repo: store, scope: sources, policy, assessor, executor,
         outbox, prepareTicket: (ticket, outcome) => executor.prepare(ticket, outcome), emit: event => {
           const notice = this.quiet ? undefined : eventNotice(event, id => store.tickets.get(id))
@@ -216,7 +222,20 @@ export class Runtime extends Service implements SourceHost {
   pump(): Promise<void> { return this.passes.pump() }
   sendReplies(): Promise<void> { return this.outbox.sent() }
   private closing(): boolean { return this.closingFlag }
-  private paused(): boolean { return !this.setup.configured() || processingPaused(this.store.settings()) }
+  private paused(): boolean {
+    return !this.setup.configured() || processingPaused(this.store.settings(), Date.now(), readIntakeCalendar(this.store).dates)
+  }
+  private requestHolidaySync(): void {
+    if (this.machine.role === 'worker' || !this.store.settings().intake.autoHolidays) return
+    void this.syncHolidays().catch(error => { this.ctx.logger.warn('dsh-superagent intake holiday sync failed: %s', String(error)) })
+  }
+  private async syncHolidays(force = false): Promise<CnHolidayCalendar> {
+    const calendar = await this.holidayService.get(force)
+    const previous = this.store.get(KV.intake.holidays)
+    if (JSON.stringify(previous) !== JSON.stringify(calendar)) this.store.set(KV.intake.holidays, calendar)
+    return calendar
+  }
+  private async refreshHolidays(): Promise<CnHolidayCalendar> { return await this.syncHolidays(true) }
   private async initialize(): Promise<void> {
     const role = this.machine.role
     if (role !== 'worker') this.disposers.push(registerHttp(this.ctx, this.httpHost()))
@@ -256,6 +275,9 @@ export class Runtime extends Service implements SourceHost {
     this.effects.start()
     heartbeatControl(this.store, role)
     this.poolLoop = setInterval(() => { this.controlTick(role) }, POOL_TICK_MS)
+    this.holidayLoop = setInterval(() => { this.requestHolidaySync() }, HOLIDAY_SYNC_MS)
+    this.holidayLoop.unref?.()
+    this.requestHolidaySync()
     this.runtimeHealth.set({ state: 'ready', detail: 'Orchestrator is ready', at: now() })
     if (role !== 'control') this.backfillUsage()
   }
@@ -291,11 +313,13 @@ export class Runtime extends Service implements SourceHost {
       get deployment() { return setup.deployment },
       get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem },
       configured: () => setup.configured(), links: () => runtime.links(), ticketEnvironment: ticket => runtime.ticketEnvironment(ticket),
-      checkSetup: () => { setup.check() }, requestPass: () => { passes.request() }, models: () => this.ctx.modelController.catalog() }
+      checkSetup: () => { setup.check() }, requestPass: () => { passes.request() }, models: () => this.ctx.modelController.catalog(),
+      refreshHolidays: () => runtime.refreshHolidays() }
   }
   stop(): Promise<void> { return this.stopping ??= this.shutdown() }
   private async shutdown(): Promise<void> {
-    this.closingFlag = true; if (this.poolLoop) clearInterval(this.poolLoop); const passes = this.passes.stop(); this.stopped.abort()
+    this.closingFlag = true; if (this.poolLoop) clearInterval(this.poolLoop); if (this.holidayLoop) clearInterval(this.holidayLoop)
+    const passes = this.passes.stop(); this.stopped.abort()
     try {
       this.assessor.stop()
       const ids = [this.masterId, ...this.store.tickets.list().map(ticket => workerSessionId(ticket.id))]

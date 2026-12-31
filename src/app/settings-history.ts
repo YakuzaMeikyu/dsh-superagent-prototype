@@ -11,6 +11,7 @@ export type SettingsChangeCode = 'ruleAdded' | 'ruleRenamed' | 'ruleInstruction'
   | 'mode' | 'timeout' | 'evalModel' | 'executorModel' | 'maxWorkers' | 'paused' | 'resumed' | 'executionDirectory' | 'prepareCommand'
   | 'blockedCommands' | 'alertsEnabled' | 'alertsDisabled' | 'alertThreshold' | 'alertMinDecode' | 'alertSteps' | 'alertCooldown'
   | 'alertChannel' | 'pricingCurrency' | 'pricingRates' | 'intakeMode' | 'intakeTimezone' | 'intakeWindows'
+  | 'intakeHolidays' | 'intakeAutoHolidays' | 'intakeHolidayMode'
 export interface SettingsChange {
   code: SettingsChangeCode; items?: string[]; from?: string | number | boolean; to?: string | number | boolean; name?: string; source?: string
   field?: string; part?: true
@@ -87,6 +88,11 @@ function settingsChanges(before: SettingsVersion['settings'], after: SettingsVer
   if (beforeIntake.mode !== afterIntake.mode) changes.push({ code: 'intakeMode', from: beforeIntake.mode, to: afterIntake.mode })
   if (beforeIntake.timezone !== afterIntake.timezone) changes.push({ code: 'intakeTimezone', from: beforeIntake.timezone, to: afterIntake.timezone })
   if (!same(beforeIntake.windows, afterIntake.windows)) changes.push({ code: 'intakeWindows' })
+  if (!same(beforeIntake.holidays, afterIntake.holidays)) changes.push({ code: 'intakeHolidays' })
+  if (beforeIntake.autoHolidays !== afterIntake.autoHolidays) changes.push({ code: 'intakeAutoHolidays',
+    from: beforeIntake.autoHolidays, to: afterIntake.autoHolidays })
+  if (beforeIntake.holidayMode !== afterIntake.holidayMode) changes.push({ code: 'intakeHolidayMode',
+    from: beforeIntake.holidayMode, to: afterIntake.holidayMode })
   for (const id of new Set([...Object.keys(before.sources), ...Object.keys(after.sources)])) changes.push(...sourceChanges(id, before.sources[id], after.sources[id], sources))
   return changes
 }

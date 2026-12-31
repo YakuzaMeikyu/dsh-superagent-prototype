@@ -227,7 +227,7 @@ export function mainTools(host: MainToolsHost, agent: Agent): Tool[] {
       schema: z.object({
         block: z.enum(['policy', 'eval', 'executor', 'alerts', 'pause', 'intake', 'source']).describe('pause pauses or resumes processing: new Evals, dispatch and replies; intake sets the always or scheduled intake hours.'),
         source: z.string().min(1).optional().describe('With block source: the Source instance id, such as github or feishu.'),
-        value: z.unknown().describe('The whole block; a Source takes { enabled, config }, pause takes { paused }, intake takes { mode, timezone, windows }.'),
+        value: z.unknown().describe('The whole block; a Source takes { enabled, config }, pause takes { paused }, intake takes { mode, timezone, windows, holidays, autoHolidays, holidayMode }.'),
         revision: z.number().int().nonnegative().describe('The block\'s revision; pause ignores it.'),
       }).strict()
         .refine(args => (args.block === 'source') === (args.source !== undefined), 'source names the Source instance, with block source only'),

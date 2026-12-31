@@ -28,6 +28,8 @@ import { decisionList, search, threadDetail, threadList } from './views/threads.
 import { executorLoad, ticketDetail, ticketList } from './views/tickets.ts'
 import { poolMaxWorkers } from '../executor/worker-pool.ts'
 import { intakeStatus } from '../intake.ts'
+import { readIntakeCalendar } from './intake-holidays.ts'
+import type { CnHolidayCalendar } from '../cn-holidays.ts'
 
 export interface HttpHost {
   readonly store: Store
@@ -51,6 +53,7 @@ export interface HttpHost {
   checkSetup(): void
   requestPass(): void
   models(): Promise<ModelCatalog>
+  refreshHolidays(): Promise<CnHolidayCalendar>
 }
 class RouteError extends Error { constructor(readonly status: 400 | 404, message: string) { super(message) } }
 async function readBody(req: IncomingMessage, maxBytes = 128 * 1024): Promise<unknown> {
@@ -96,9 +99,11 @@ function setupView(runtime: HttpHost) {
 }
 export function stateView(runtime: HttpHost) {
   const settings = runtime.store.settings()
+  const calendar = readIntakeCalendar(runtime.store)
   return { setup: setupView(runtime), load: { ...executorLoad(runtime.store, runtime.executor.activeCount()),
     maxWorkers: poolMaxWorkers(runtime.store, settings.executor.maxWorkers) },
-    masterId: runtime.masterId, paused: settings.paused, intake: intakeStatus(settings.intake), health: runtime.health }
+    masterId: runtime.masterId, paused: settings.paused,
+    intake: { ...intakeStatus(settings.intake, Date.now(), calendar.dates), holidayCalendar: calendar }, health: runtime.health }
 }
 const views = (runtime: HttpHost): ViewHost => ({ store: runtime.store, sources: runtime.sources, links: runtime.links() })
 const setupState = (runtime: HttpHost): SetupState => ({ deployment: runtime.configured() ? runtime.deployment : undefined,
@@ -182,6 +187,7 @@ function routes(runtime: HttpHost): Routes {
     'POST tickets/:id/retry': ({ params }) => { const id = ticket(params.id); runtime.engine.retryTicket(id); return { retried: true } },
     'POST tickets/:id/stop': ({ params }) => { const id = ticket(params.id); runtime.engine.stopTicket(id); return { stopped: true } },
     'POST executor/pause': async ({ body }) => runtime.settings.pause(z.object({ paused: z.boolean() }).parse(await body()).paused, 'panel'),
+    'POST intake/holidays/refresh': async () => ({ calendar: await runtime.refreshHolidays() }),
     'PUT settings/:block': async ({ params, body }) => {
       const block = SettingsBlockSchema.parse(params.block)
       const known = !block.startsWith('source:') || runtime.sources.instances().some(instance => `source:${instance.id}` === block)

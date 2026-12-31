@@ -75,6 +75,7 @@ export interface SettingsHost {
   readonly sessions: Pick<Sessions, 'notify' | 'delivery'>
   readonly sourceHost: SourceHost
   readonly setup: Pick<Setup, 'configured' | 'checkAccounts' | 'blockCommands' | 'restart'>
+  readonly holidays?: () => void
   requestPass(): void
 }
 
@@ -168,6 +169,7 @@ export class Settings {
     const delivery = restarting ? 'pending' : await sessions.delivery(`settings:${block}`)
     if (restarting) this.host.setup.restart()
     else this.host.requestPass()
+    if (block === 'intake') this.host.holidays?.()
     return { saved: true, revision: store.blockRevision(block), policy_changed: before !== after, restarting, context_delivery: delivery }
   }
   async pause(paused: boolean, origin: SettingsOrigin): Promise<{ paused: boolean }> {
