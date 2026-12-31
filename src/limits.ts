@@ -13,4 +13,6 @@ export const LIMITS = {
   throughputCooldownMinutes: { min: 0, max: 1440 },
   pricePerMillion: { min: 0, max: 100_000 },
   currencySymbol: 16,
+  intakeTimezone: 64,
+  intakeWindows: 12,
 } as const

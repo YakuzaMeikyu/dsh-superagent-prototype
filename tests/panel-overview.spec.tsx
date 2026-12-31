@@ -83,6 +83,20 @@ it('shows paused processing as a system problem with its resume action, and says
   expect(server.requests.find(request => request.path === 'executor/pause')).toMatchObject({ method: 'POST', body: { paused: false } })
 })
 
+it('keeps scheduled intake out of the problems list and explains the closed window on Policy records', async () => {
+  server.settings = { ...server.settings, intake: { mode: 'scheduled', timezone: 'UTC',
+    windows: [{ days: [1], start: '09:00', end: '18:00' }] } }
+  server.now = () => Date.parse('2027-01-04T08:00:00Z')
+  await mount()
+  expect(text()).not.toContain(zh.problemPaused)
+  await click(zh['tab.eval'])
+  expect(text()).toContain(zh.evalRecordsScheduled)
+  expect(text()).not.toContain(zh.evalRecordsPaused)
+  await click(zh.manageIntake)
+  expect(tab(zh['tab.settings']).getAttribute('aria-selected')).toBe('true')
+  expect(text()).toContain(zh.intakeTitle)
+})
+
 it('offers the step that fixes a settings problem as a button on the overview', async () => {
   server.settings = { ...server.settings, policy: { ...server.settings.policy, sources: { feishu: { allowed: [], admission: {} },
     github: { allowed: [], admission: {} } } } }

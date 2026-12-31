@@ -12,6 +12,7 @@ import type { Sessions } from './sessions.ts'
 import { setupChanged, type Setup } from './setup.ts'
 import type { Store } from './store.ts'
 import { KV } from '../kv.ts'
+import { IntakeConfigSchema } from '../intake.ts'
 
 export class SettingsConflict extends Error {}
 const now = (): string => new Date().toISOString()
@@ -22,7 +23,7 @@ interface Block {
   merge(settings: SettingsValue, value: unknown, id: string): SettingsValue
   guard?(current: SettingsValue, candidate: SettingsValue, origin: SettingsOrigin): void
 }
-const BLOCKS: Record<'policy' | 'eval' | 'executor' | 'alerts' | 'pricing' | 'source', Block> = {
+const BLOCKS: Record<'policy' | 'eval' | 'executor' | 'alerts' | 'pricing' | 'intake' | 'source', Block> = {
   policy: {
     parse: (value, sources) => {
       const policy = PolicyConfigSchema.parse(value)
@@ -52,6 +53,10 @@ const BLOCKS: Record<'policy' | 'eval' | 'executor' | 'alerts' | 'pricing' | 'so
   pricing: {
     parse: value => PricingConfigSchema.parse(value),
     merge: (settings, value) => ({ ...settings, pricing: value as SettingsValue['pricing'] }),
+  },
+  intake: {
+    parse: value => IntakeConfigSchema.parse(value),
+    merge: (settings, value) => ({ ...settings, intake: value as SettingsValue['intake'] }),
   },
   source: {
     parse: (value, sources, id) => sources.validate(id, z.object({ enabled: z.boolean(), config: z.unknown() }).parse(value)),
@@ -101,6 +106,7 @@ export class Settings {
     const { rules, sources: parts } = settings.policy
     return { revision: store.get(KV.settings.revision) ?? 0,
       pause: { revision: revision('pause'), value: { paused: settings.paused } },
+      intake: { revision: revision('intake'), value: settings.intake },
       eval: { revision: revision('eval'), value: settings.eval },
       executor: { revision: revision('executor'), value: settings.executor },
       alerts: { revision: revision('alerts'), value: settings.alerts },
@@ -113,7 +119,7 @@ export class Settings {
     const { store, sources } = this.host
     const settings = store.settings(), id = block.startsWith('source:') ? block.slice('source:'.length) : undefined
     const instance = id === undefined ? undefined : sources.instances(settings).find(item => item.id === id)
-    const value = block === 'pause' ? { paused: settings.paused } : block === 'policy' || block === 'eval' || block === 'executor' || block === 'alerts' || block === 'pricing' ? settings[block]
+    const value = block === 'pause' ? { paused: settings.paused } : block === 'policy' || block === 'eval' || block === 'executor' || block === 'alerts' || block === 'pricing' || block === 'intake' ? settings[block]
       : instance ? { enabled: instance.enabled, config: instance.config } : undefined
     if (value === undefined) throw new UserError('unknownBlock', { block })
     return { block, revision: store.blockRevision(block as SettingsSave), value }

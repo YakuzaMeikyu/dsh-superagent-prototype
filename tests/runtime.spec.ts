@@ -948,6 +948,29 @@ it('pauses and resumes processing as its own action, a setting outside every blo
   expect(runtime.store.settings().paused).toBe(false)
 })
 
+it('holds new work outside the intake windows and starts the backlog when the next window opens', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2027-01-04T00:00:00Z') })
+  try {
+    await runtime.settings.save('intake', { mode: 'scheduled', timezone: 'Asia/Shanghai',
+      windows: [{ days: [1], start: '09:00', end: '18:00' }] }, runtime.store.blockRevision('intake'), 'panel')
+    const closed = (await api('GET', 'state')).body as { paused: boolean; intake: Record<string, unknown> }
+    expect(closed).toMatchObject({ paused: false, intake: { mode: 'scheduled', open: false,
+      next: { at: '2027-01-04T01:00:00.000Z', open: true } } })
+    const trigger = feishu('1', '@bot 修一下回归')
+    await receive(trigger)
+    expect(runtime.store.threads.active().flatMap(thread => thread.pending)).toContain(trigger.id)
+    expect(runtime.store.threads.active().some(thread => thread.evaluating)).toBe(false)
+    expect(relays(runtime.masterId)).toEqual([])
+    vi.setSystemTime(Date.parse('2027-01-04T01:00:00Z'))
+    const open = (await api('GET', 'state')).body as { intake: Record<string, unknown> }
+    expect(open.intake).toMatchObject({ mode: 'scheduled', open: true, next: { open: false } })
+    await runtime.pump()
+    await runtime.idle()
+    await vi.waitFor(() => expect(relays(runtime.masterId).some(item => item.trigger_id === trigger.id)).toBe(true))
+    expect(runtime.store.threads.active().flatMap(thread => thread.pending)).not.toContain(trigger.id)
+  } finally { vi.useRealTimers() }
+})
+
 it('runs setup again while the Feishu bot check failed, and restores the process environment when git fails its check', async () => {
   answers[`${BOT()} config strict-mode`] = 'strict-mode: off (source: profile)'
   const next = await restart()

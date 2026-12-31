@@ -130,6 +130,12 @@ div.dt-preview-head { color: var(--dsw-alias-label-secondary); }
 .dt-page-title { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; width: 100%; }
 .dt-page-title h2 { margin: 0; flex: 1 1 auto; min-width: 0; font-size: 20px; line-height: 28px; font-weight: 500; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .dt-status-line { margin-top: -16px; }
+.dt-intake-line { align-items: center; gap: 8px; margin-top: 0; }
+.dt-intake-line .dt-hint { margin: 0; }
+.dt-intake-windows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.dt-intake-window { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.dt-intake-days { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.dt-intake-dash { color: var(--dsw-alias-label-tertiary); }
 .dt-plain-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 20px; }
 .dt-details { display: flex; flex-direction: column; gap: 2px; border-top: 0.5px solid var(--dsw-alias-border-l2); padding-top: 8px; }
 .dt-danger-zone { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 16px; border-top: 0.5px solid var(--dsw-alias-border-l2); }
@@ -382,3 +388,5 @@ a.dt-btn, a.dt-btn:hover { text-decoration: none; }
 .dt-admission-slot { display: inline-flex; flex: none; width: 16px; }
 .dt-info-warn { color: var(--dsw-alias-state-warn-primary); }
 .dt-field-segmented { max-width: 240px; }
+.dt-intake-window .dt-input { display: inline-flex; width: auto; flex: 0 0 auto; }
+.dt-intake-window .dt-input input { width: 110px; }

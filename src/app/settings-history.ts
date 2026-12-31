@@ -2,6 +2,7 @@ import type { FieldSpec } from '../sources/kind.ts'
 import type { SourceRegistry } from '../sources/registry.ts'
 import { KV } from '../kv.ts'
 import { AlertConfigSchema, PricingConfigSchema } from '../policy.ts'
+import { IntakeConfigSchema } from '../intake.ts'
 import type { Store, SettingsVersion } from './store.ts'
 
 type SourceSettings = SettingsVersion['settings']['sources'][string]
@@ -9,7 +10,7 @@ export type SettingsChangeCode = 'ruleAdded' | 'ruleRenamed' | 'ruleInstruction'
   | 'sourceEnabled' | 'sourceDisabled' | 'sourceField' | 'sourceRowsAdded' | 'sourceRowsRemoved' | 'sourceRowsChanged' | 'sourceAdmission'
   | 'mode' | 'timeout' | 'evalModel' | 'executorModel' | 'maxWorkers' | 'paused' | 'resumed' | 'executionDirectory' | 'prepareCommand'
   | 'blockedCommands' | 'alertsEnabled' | 'alertsDisabled' | 'alertThreshold' | 'alertMinDecode' | 'alertSteps' | 'alertCooldown'
-  | 'alertChannel' | 'pricingCurrency' | 'pricingRates'
+  | 'alertChannel' | 'pricingCurrency' | 'pricingRates' | 'intakeMode' | 'intakeTimezone' | 'intakeWindows'
 export interface SettingsChange {
   code: SettingsChangeCode; items?: string[]; from?: string | number | boolean; to?: string | number | boolean; name?: string; source?: string
   field?: string; part?: true
@@ -82,6 +83,10 @@ function settingsChanges(before: SettingsVersion['settings'], after: SettingsVer
   const rateKeys = [...new Set([...Object.keys(beforePricing.rates), ...Object.keys(afterPricing.rates)])]
     .filter(key => !same(beforePricing.rates[key], afterPricing.rates[key]))
   if (rateKeys.length) changes.push({ code: 'pricingRates', items: rateKeys })
+  const beforeIntake = before.intake ?? IntakeConfigSchema.parse({}), afterIntake = after.intake ?? IntakeConfigSchema.parse({})
+  if (beforeIntake.mode !== afterIntake.mode) changes.push({ code: 'intakeMode', from: beforeIntake.mode, to: afterIntake.mode })
+  if (beforeIntake.timezone !== afterIntake.timezone) changes.push({ code: 'intakeTimezone', from: beforeIntake.timezone, to: afterIntake.timezone })
+  if (!same(beforeIntake.windows, afterIntake.windows)) changes.push({ code: 'intakeWindows' })
   for (const id of new Set([...Object.keys(before.sources), ...Object.keys(after.sources)])) changes.push(...sourceChanges(id, before.sources[id], after.sources[id], sources))
   return changes
 }

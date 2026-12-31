@@ -3,6 +3,7 @@ import { UserError } from '../src/core/index.ts'
 import { Commands } from '../src/infra/commands.ts'
 import { Setup } from '../src/app/setup.ts'
 import { SettingsConflict } from '../src/app/settings.ts'
+import { policyVersion } from '../src/policy.ts'
 import { startRuntime, type Host } from './fixtures/host.ts'
 
 let h: Host | undefined
@@ -93,4 +94,21 @@ it('records nothing for a pause that changes nothing, refuses a sync while setup
   await expect(settings.sync('feishu')).rejects.toThrow(new UserError('nothingToSync', { source: 'feishu' }))
   vi.mocked(Setup.prototype.configured).mockRestore()
   expect(() => settings.block('source:x')).toThrow(new UserError('unknownBlock', { block: 'source:x' }))
+})
+
+it('saves intake hours as its own block without changing the Policy version, and refuses scheduled intake without valid windows', async () => {
+  h = await startRuntime()
+  const { settings, store } = h.runtime
+  const before = policyVersion(store.settings())
+  const windows = [{ days: [1, 2, 3, 4, 5], start: '09:00', end: '18:00' }]
+  const saved = await settings.save('intake', { mode: 'scheduled', timezone: 'Asia/Shanghai', windows }, store.blockRevision('intake'), 'panel')
+  expect(saved).toMatchObject({ saved: true, policy_changed: false, restarting: false })
+  expect(store.settings().intake).toEqual({ mode: 'scheduled', timezone: 'Asia/Shanghai', windows })
+  expect(policyVersion(store.settings())).toBe(before)
+  expect(settings.view().intake).toMatchObject({ revision: saved.revision, value: { mode: 'scheduled' } })
+  await expect(settings.save('intake', { mode: 'scheduled', timezone: 'Asia/Shanghai', windows: [] },
+    store.blockRevision('intake'), 'panel')).rejects.toThrow()
+  await expect(settings.save('intake', { mode: 'scheduled', timezone: 'Asia/Shanghai', windows: [{ days: [1], start: '09:00', end: '09:00' }] },
+    store.blockRevision('intake'), 'panel')).rejects.toThrow()
+  expect(store.settings().intake).toEqual({ mode: 'scheduled', timezone: 'Asia/Shanghai', windows })
 })
