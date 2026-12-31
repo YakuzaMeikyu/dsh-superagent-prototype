@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "generator": {
+    "name": "state-machine-evidence",
+    "version": "0.3.0",
+    "png_scale": 2
+  },
+  "acceptance": {
+    "kind": "feature",
+    "id": "intake-holidays",
+    "title": "intake 全天窗口与中国法定节假日例外的生效状态及日历同步生命周期",
+    "ref": "feat 1ae3c3c（基线 7ae859d）"
+  },
+  "source": {
+    "file": "acceptance.yaml",
+    "bytes": 24557,
+    "sha256": "fccf551d8d147202c0ca6dfff318fdc883be96a529ba13075569f6da542c59e3"
+  },
+  "machines": [
+    {
+      "id": "intake-effective-open",
+      "title": "intake 生效状态：always、窗口、all-day 与节假日 closed/open 例外",
+      "initial": "always-open",
+      "direction": "LR",
+      "terminal_states": [],
+      "state_count": 5,
+      "transition_count": 30,
+      "svg": {
+        "file": "intake-effective-open.svg",
+        "bytes": 50526,
+        "sha256": "5606f4a91bd42541934688fca22200e779b965b256f3bde700f64648f5800031",
+        "width": 2636,
+        "height": 2756
+      },
+      "png": {
+        "file": "intake-effective-open.png",
+        "bytes": 2023633,
+        "sha256": "7902b768628edca60972f86841e73fa4e505f7b8d8a4bc132370f95bebf952f7",
+        "width": 5272,
+        "height": 5512
+      },
+      "audience": "提交者 / 验收者",
+      "summary": "IntakeConfigSchema 校验后，intakeOpenAt 如何以 mode、窗口（含 allDay）和合并节假日的 holidayMode 决定当天是否接单。"
+    },
+    {
+      "id": "holiday-calendar-sync",
+      "title": "中国法定节假日日历同步：fresh、stale partial failure、回退与重试",
+      "initial": "cold",
+      "direction": "LR",
+      "terminal_states": [],
+      "state_count": 6,
+      "transition_count": 15,
+      "svg": {
+        "file": "holiday-calendar-sync.svg",
+        "bytes": 31673,
+        "sha256": "f13d27ace5dcc3c78db10498fd5cb875b6054515b5d39af554017a77a6235138",
+        "width": 1180,
+        "height": 2288
+      },
+      "png": {
+        "file": "holiday-calendar-sync.png",
+        "bytes": 987508,
+        "sha256": "8b01b21466dced7c2edacd89280ad9e7151d8a746a3c04917db5875a2e7156d1",
+        "width": 2360,
+        "height": 4576
+      },
+      "audience": "提交者 / 验收者",
+      "summary": "CnHolidayService.get(force) 对 NateScarlet/holiday-cn 的 Y-1/Y/Y+1 年拉取、缓存、部分失败、旧缓存回退、内置回退与重试窗口。"
+    },
+    {
+      "id": "auto-holidays-application",
+      "title": "autoHolidays 应用层：开启合并同步日历，关闭时忽略已存日历",
+      "initial": "auto-off",
+      "direction": "LR",
+      "terminal_states": [],
+      "state_count": 2,
+      "transition_count": 9,
+      "svg": {
+        "file": "auto-holidays-application.svg",
+        "bytes": 23343,
+        "sha256": "81999e2d500add0086d3617997b99640fdef1bd7dbecc294953c7630e0649885",
+        "width": 1180,
+        "height": 1628
+      },
+      "png": {
+        "file": "auto-holidays-application.png",
+        "bytes": 763005,
+        "sha256": "df9724d8b9e730ff2cdef27526a78c921027fdadcb047f6393b3766176c7ed75",
+        "width": 2360,
+        "height": 3256
+      },
+      "audience": "提交者 / 验收者",
+      "summary": "autoHolidays 开关如何决定 intake 是否把手动节假日与 readIntakeCalendar 的日期合并，以及同步触发、强制刷新与后台写入的关系。"
+    }
+  ]
+}
