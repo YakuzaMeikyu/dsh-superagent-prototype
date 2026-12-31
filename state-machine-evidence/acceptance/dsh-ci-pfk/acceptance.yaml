@@ -1,0 +1,352 @@
+schema_version: 1
+acceptance:
+  kind: feature
+  id: dsh-ci-pfk
+  title: DSH 0.3.0 验证与 project-framework-kit 接入
+machines:
+  - id: dsh-verify-flow
+    title: DSH 0.3.0 verify 主流程与失败分支
+    audience: 提交者 / 验收者
+    summary: verify.config.json 的 superagent feature 从 doctor 到 DSH profile 端到端验证、失败与完成门槛。
+    direction: LR
+    initial: idle
+    states:
+      - id: idle
+        label: 待验证
+        note: 已提交的干净工作区
+        tone: neutral
+      - id: doctor
+        label: doctor 环境检查
+        note: Node/git/config/lint/干净
+        tone: info
+      - id: inconclusive
+        label: inconclusive
+        note: doctor 失败 exit 2
+        tone: warning
+      - id: checks
+        label: 顺序 checks
+        note: lint→typecheck→test→build
+        tone: info
+      - id: failed
+        label: fail
+        note: check/artifact 失败 exit 1
+        tone: danger
+      - id: e2e-pack
+        label: e2e 版本校验与 pack
+        note: 0.3.0 前缀 + tarball
+        tone: info
+      - id: e2e-profile
+        label: e2e profile 准备
+        note: 新 DSH_HOME + cordis.patch
+        tone: info
+      - id: e2e-install
+        label: e2e 安装插件
+        note: plugin add file:tgz + bundles
+        tone: info
+      - id: e2e-compose
+        label: e2e 组合配置
+        note: 插件 + github/feishu
+        tone: info
+      - id: e2e-boot
+        label: e2e 启动与鉴权
+        note: URL token → cookie
+        tone: info
+      - id: e2e-api
+        label: e2e 管理 API
+        note: runtime ready/paused
+        tone: info
+      - id: e2e-ok
+        label: e2e 状态校验
+        note: stateDir/masterId/maxWorkers
+        tone: success
+      - id: e2e-failed
+        label: e2e 失败
+        note: 版本/超时/校验失败
+        tone: danger
+      - id: artifacts
+        label: artifact 登记
+        note: report.txt + profile-dump.txt
+        tone: info
+      - id: pass
+        label: verdict=pass
+        note: manifest + latest.json
+        tone: success
+      - id: done
+        label: 完成
+        note: git_sha 一致且工作区干净
+        tone: success
+    transitions:
+      - from: idle
+        to: doctor
+        event: "pnpm verify run --feature superagent"
+        guard: "改动已提交，工作区干净"
+        action: "自动执行 doctor 检查"
+      - from: doctor
+        to: inconclusive
+        event: "doctor 失败"
+        guard: "Node<20.12 / 非 git 根 / config 非法 / 注释 / 工作区脏"
+        action: "exit 2，不执行 checks"
+      - from: inconclusive
+        to: doctor
+        event: "修复环境、删除注释或提交后重跑"
+        action: "pnpm verify doctor"
+      - from: doctor
+        to: checks
+        event: "doctor 通过"
+        guard: "6 项 doctor 检查全部 pass"
+        action: "按 verify.config.json 顺序执行 checks"
+      - from: checks
+        to: failed
+        event: "任一 check 非 0 退出或超时"
+        guard: "lint / typecheck / test / build"
+        action: "停止后续检查，verdict=fail exit 1"
+      - from: checks
+        to: e2e-pack
+        event: "前 4 项 checks 通过"
+        guard: "pnpm lint、typecheck、test、build 均 exit 0"
+        action: "node scripts/e2e-dsh.mjs"
+      - from: e2e-pack
+        to: e2e-failed
+        event: "版本或打包失败"
+        guard: "dsh --version 不以 0.3.0 开头或 pack 未产出 .tgz"
+        action: "throw，finally 清理临时目录"
+      - from: e2e-pack
+        to: e2e-profile
+        event: "tarball 产出"
+        action: "dsh superagent --from-default-profile web，写 cordis.patch.yml(stateDir+端口)"
+      - from: e2e-profile
+        to: e2e-failed
+        event: "profile 创建失败"
+        guard: "superagent profile 或 cordis.patch.yml 写入失败"
+        action: "throw，finally 清理临时目录"
+      - from: e2e-profile
+        to: e2e-install
+        event: "profile 就绪"
+        action: "dsh plugin --profile superagent add file:<tgz>"
+      - from: e2e-install
+        to: e2e-failed
+        event: "安装或 bundles 校验失败"
+        guard: "package.json 的 dsh.profile.bundles 不含 @yakuzaryo/dsh-superagent"
+        action: "throw，finally 清理临时目录"
+      - from: e2e-install
+        to: e2e-compose
+        event: "plugin add 成功"
+        action: "dsh --profile superagent --dump-config"
+      - from: e2e-compose
+        to: e2e-failed
+        event: "组合配置缺少条目"
+        guard: "dump 不含插件、github 或 feishu 条目"
+        action: "throw，finally 清理临时目录"
+      - from: e2e-compose
+        to: e2e-boot
+        event: "插件与 github/feishu 条目齐全"
+        action: "写 profile-dump.txt 并 spawn dsh --profile superagent --no-open"
+      - from: e2e-boot
+        to: e2e-failed
+        event: "启动或信任握手失败"
+        guard: "60s 未打印 URL、子进程退出或取 cookie 失败"
+        action: "throw，finally 清理临时目录"
+      - from: e2e-boot
+        to: e2e-api
+        event: "获得 dsh web URL 与 cookie"
+        action: "GET token URL(redirect:manual) 取 set-cookie，轮询 /orchestrator/api/state"
+      - from: e2e-api
+        to: e2e-failed
+        event: "管理 API 未就绪"
+        guard: "60s 内 runtime 非 ready/paused 或子进程退出"
+        action: "throw，finally 清理临时目录"
+      - from: e2e-api
+        to: e2e-ok
+        event: "runtime 为 ready 或 paused"
+        guard: "stateDir 匹配、masterId 非空、load.maxWorkers >= 1"
+        action: "写 .task/dsh-e2e/report.txt"
+      - from: e2e-ok
+        to: artifacts
+        event: "e2e 退出 0"
+        action: "finally 停止子进程并删除临时目录"
+      - from: artifacts
+        to: failed
+        event: "artifact 缺失"
+        guard: "report.txt 或 profile-dump.txt 不存在"
+        action: "verdict=fail exit 1"
+      - from: artifacts
+        to: pass
+        event: "artifacts 全部存在"
+        action: "写 manifest(verdict=pass) 与 latest.json"
+      - from: e2e-failed
+        to: failed
+        event: "e2e 失败后清理完成"
+        action: "verdict=fail exit 1"
+      - from: failed
+        to: doctor
+        event: "修复后重新提交并运行"
+        action: "pnpm verify run --feature superagent"
+      - from: pass
+        to: done
+        event: "完成门槛通过"
+        guard: "manifest.git_sha == 最终提交且工作区干净"
+        action: "报告 manifest 路径与关键 check"
+      - from: pass
+        to: checks
+        event: "提交或改动后证据过期"
+        guard: "git_sha 不等于 HEAD 或工作区脏"
+        action: "重新运行验证"
+    notes:
+      - "pfk verify 只执行 verify.config.json 中 superagent 的 5 项 checks 与 2 项 artifacts。"
+      - "checks 顺序固定为 pnpm lint、pnpm typecheck、pnpm test、pnpm build、node scripts/e2e-dsh.mjs。"
+      - "e2e 用 DSH_EXPECT_VERSION（默认 0.3.0）校验 dsh --version，CI 固定安装 @deepseek-ai/dsh@0.3.0-rc.5。"
+      - "e2e 在 finally 中 stopChild（SIGTERM 后 10s SIGKILL）并 rmSync 临时目录。"
+      - "profile-dump.txt 在组合配置校验后写入，report.txt 在状态校验后写入。"
+      - "manifest 记录 git_sha、verdict、checks 与 artifacts 的 SHA-256/bytes；latest.json 指向最近一次运行。"
+  - id: pfk-adoption
+    title: project-framework-kit 接入与框架守卫
+    audience: 提交者 / 验收者
+    summary: pfk init 产物、依赖与脚本固定、注释清理、vitest projects、文档同步和 framework.spec 守卫的漂移与恢复。
+    direction: LR
+    initial: baseline
+    states:
+      - id: baseline
+        label: 基线仓库
+        note: 含注释，未接 PFK
+        tone: neutral
+      - id: init
+        label: pfk init
+        note: 生成 skills/AGENTS/模板/config
+        tone: info
+      - id: artifacts
+        label: 框架文件就绪
+        note: PR 模板 / verify.config / .gitignore
+        tone: info
+      - id: deps
+        label: PFK 依赖与脚本
+        note: 固定 0.3.0 + verify/lint/state-machine
+        tone: info
+      - id: lint
+        label: pnpm lint
+        note: pfk lint 扫描全部文件
+        tone: info
+      - id: comments-found
+        label: 发现注释
+        note: TS/TSX/YAML/CSS 等
+        tone: warning
+      - id: cleaned
+        label: 注释清空
+        note: 删除注释与 class-docs 测试
+        tone: success
+      - id: vitest
+        label: vitest projects
+        note: node + jsdom，maxWorkers 2
+        tone: info
+      - id: docs
+        label: 文档同步
+        note: 更新 007 Tests 表
+        tone: info
+      - id: ci
+        label: CI/Publish 接入
+        note: PFK 0.3.0 + DSH 0.3.0-rc.5
+        tone: info
+      - id: guards
+        label: 框架守卫通过
+        note: framework.spec 4 项 + lint
+        tone: success
+      - id: drift
+        label: 守卫失败（漂移）
+        note: 依赖/文件/工作流不一致
+        tone: danger
+      - id: resync
+        label: 按框架同步恢复
+        note: 复制 skills/模板并恢复配置
+        tone: info
+      - id: done
+        label: 框架验收完成
+        note: 证据与守卫齐全
+        tone: success
+    transitions:
+      - from: baseline
+        to: init
+        event: "pfk init"
+        action: "写入 .agents/skills、AGENTS.md、PR 模板、verify.config.json"
+      - from: init
+        to: artifacts
+        event: "生成产物落盘"
+        guard: "4 个 skill、AGENTS.md、模板与 config 存在"
+      - from: artifacts
+        to: deps
+        event: "声明框架依赖"
+        guard: "devDependencies 固定 0.3.0 且与已安装版本一致"
+        action: "加 verify/lint/state-machine scripts"
+      - from: deps
+        to: lint
+        event: "pnpm lint"
+        action: "pfk lint 扫描 tracked 与未忽略文件"
+      - from: lint
+        to: comments-found
+        event: "发现注释"
+        guard: "TS/TSX/JS/YAML/CSS/脚本含注释"
+        action: "exit 1，输出 file:line"
+      - from: lint
+        to: cleaned
+        event: "无注释"
+        guard: "no-comment lint 通过"
+        action: "进入测试环境配置"
+      - from: comments-found
+        to: cleaned
+        event: "删除全部注释"
+        action: "移除 JSDoc/eslint-disable/@vitest-environment 等，约束改由类型/校验/测试固化"
+      - from: cleaned
+        to: vitest
+        event: "jsdom 用例需要环境"
+        guard: "@vitest-environment 注释被禁止"
+        action: "vitest.config.ts 配 node/jsdom projects 与 maxWorkers:2"
+      - from: vitest
+        to: docs
+        event: "测试配置完成"
+        action: "删除 tests/class-docs.spec.ts，更新 docs/007 Tests 表"
+      - from: docs
+        to: ci
+        event: "文档与测试同步"
+        action: "ci.yml 新增，publish.yml 安装 PFK 与 DSH 0.3.0"
+      - from: ci
+        to: guards
+        event: "CI 安装后执行 lint 与 verify"
+        guard: "先 pnpm lint 再 pnpm verify run --feature superagent"
+        action: "pnpm test 运行 framework.spec"
+      - from: guards
+        to: drift
+        event: "守卫断言失败"
+        guard: "依赖/脚本/skills/模板/feature/ignore/workflow 任一漂移"
+        action: "vitest fail"
+      - from: artifacts
+        to: drift
+        event: "框架文件缺失或被改写"
+        guard: "PR 模板非逐字节一致、AGENTS 缺标记、feature 缺项或 ignore 缺模式"
+        action: "framework.spec 失败"
+      - from: deps
+        to: drift
+        event: "依赖或脚本漂移"
+        guard: "devDependency 非固定版本或 scripts 非 pfk 命令"
+        action: "framework.spec 失败"
+      - from: ci
+        to: drift
+        event: "工作流漂移"
+        guard: "缺 PFK@0.3.0、DSH@0.3.0-rc.5、lint 或 verify，或安装顺序错误"
+        action: "framework.spec 失败"
+      - from: drift
+        to: resync
+        event: "按已安装 PFK 重新同步"
+        action: "复制 node_modules PFK 的 skills 与 PR 模板，恢复配置与工作流"
+      - from: resync
+        to: guards
+        event: "重新运行守卫"
+        action: "pnpm test && pnpm lint"
+      - from: guards
+        to: done
+        event: "framework.spec 与 lint 全部通过"
+        action: "写入 acceptance.yaml、evidence.json 与 README"
+    notes:
+      - "tests/framework.spec.ts 固定 PFK devDependency、scripts、skills 同步、AGENTS 标记、PR 模板字节一致、superagent feature、gitignore 与 CI/Publish 步骤。"
+      - "verify.config.json 的 superagent feature 依次运行 lint、typecheck、test、build 与 e2e-dsh，artifacts 为 report.txt 与 profile-dump.txt。"
+      - "vitest.config.ts 用 projects 的 node/jsdom 指定环境，node project 排除 jsdomSpecs 列表。"
+      - "pfk lint 扫描全部 tracked 与未忽略文件；YAML 注释与 @vitest-environment 注释同样违规。"
+      - "CI 与 Publish 均安装 @yakuzaryo/project-framework-kit@0.3.0 与 @deepseek-ai/dsh@0.3.0-rc.5。"
+      - ".github/PULL_REQUEST_TEMPLATE.md 与已安装包 templates 目录逐字节一致，.agents/skills 与包内 skills 一致。"

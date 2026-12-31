@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "generator": {
+    "name": "state-machine-evidence",
+    "version": "0.3.0",
+    "png_scale": 2
+  },
+  "acceptance": {
+    "kind": "feature",
+    "id": "dsh-ci-pfk",
+    "title": "DSH 0.3.0 验证与 project-framework-kit 接入"
+  },
+  "source": {
+    "file": "acceptance.yaml",
+    "bytes": 13306,
+    "sha256": "c447d7fb2a13eb520998abc242736d31add1447d39dc6de415318ed4b8b3c054"
+  },
+  "machines": [
+    {
+      "id": "dsh-verify-flow",
+      "title": "DSH 0.3.0 verify 主流程与失败分支",
+      "initial": "idle",
+      "direction": "LR",
+      "terminal_states": [
+        "done"
+      ],
+      "state_count": 16,
+      "transition_count": 25,
+      "svg": {
+        "file": "dsh-verify-flow.svg",
+        "bytes": 34986,
+        "sha256": "d40056684e314995fa59c62c191780fe75a26fef3f79699bf0a784cc4d283a41",
+        "width": 5781,
+        "height": 1482
+      },
+      "png": {
+        "file": "dsh-verify-flow.png",
+        "bytes": 1397433,
+        "sha256": "ad7c6360ffa3d2bd7ef4bb1d4181d1ef9ee2a52e806e40f0bd62a9674085c02c",
+        "width": 11562,
+        "height": 2964
+      },
+      "audience": "提交者 / 验收者",
+      "summary": "verify.config.json 的 superagent feature 从 doctor 到 DSH profile 端到端验证、失败与完成门槛。"
+    },
+    {
+      "id": "pfk-adoption",
+      "title": "project-framework-kit 接入与框架守卫",
+      "initial": "baseline",
+      "direction": "LR",
+      "terminal_states": [
+        "done"
+      ],
+      "state_count": 14,
+      "transition_count": 18,
+      "svg": {
+        "file": "pfk-adoption.svg",
+        "bytes": 27449,
+        "sha256": "bbd113a67f39a82afd406c8e5da7bf1e1ddcb07591f43bcce04c0700e3b8cf30",
+        "width": 6252,
+        "height": 1113
+      },
+      "png": {
+        "file": "pfk-adoption.png",
+        "bytes": 1061994,
+        "sha256": "c687106679967c5bdd57d6dffe6baf801bec66216bc747c9a779008497f698ff",
+        "width": 12504,
+        "height": 2226
+      },
+      "audience": "提交者 / 验收者",
+      "summary": "pfk init 产物、依赖与脚本固定、注释清理、vitest projects、文档同步和 framework.spec 守卫的漂移与恢复。"
+    }
+  ]
+}
