@@ -1,4 +1,3 @@
-/** Shared settings context, block draft hook, form controls, Source schema field renderer, and configuration history. */
 import { cloneElement, createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactElement,
   type ReactNode } from 'react'
 import type { ApiResponse } from '../app/api.ts'
@@ -11,7 +10,6 @@ import { settingsRoute } from './route.ts'
 import { errorText, localized, valueLabel, when, type T } from './text.ts'
 import { Hint, LoadState } from './widgets.tsx'
 
-/** Parse a numeric input string, returning `null` when empty so the server rejects blank required numbers instead of coercing to 0. */
 export const numberOf = (text: string): number | null => text.trim() ? Number(text) : null
 interface SettingsData { settings: SettingsView; reload: () => Promise<void> }
 const SettingsContext = createContext<SettingsData | undefined>(undefined)
@@ -41,7 +39,6 @@ export function useBlockDraft<V>(block: string, saved: V, revision: number, toVa
   } })
 }
 
-/** Fieldset wrapper that restores focus to the previously active input after a save completes and re-enables the form. */
 export function Fields({ disabled, children }: { disabled: boolean; children: ReactNode }) {
   const set = useRef<HTMLFieldSetElement>(null)
   const focused = useRef<HTMLElement | null>(null)
@@ -116,10 +113,6 @@ function changeText(t: T, change: HistoryChange, sources: SourceView[]): string 
       : change.source ?? '',
     field: field ? localized(t, field.label) : change.field ?? '' })
 }
-/**
- * Collapsible revision history for the specified settings blocks, optionally including all Policy-changing saves.
- * Revisions saved before per-block tracking existed have no `block` and appear under `policy`.
- */
 export function ConfigHistory({ blocks, versions, focus }: { blocks: string[]; versions?: boolean; focus?: string }) {
   const { t, call } = usePanel()
   const { settings } = useSettings()
@@ -132,7 +125,6 @@ export function ConfigHistory({ blocks, versions, focus }: { blocks: string[]; v
   const listed = (block: string | undefined) => block ? blocks.some(item => item === block || (item.endsWith(':')
     && block.startsWith(item))) : blocks.includes('policy')
   const items = data?.items.filter(item => (versions && item.policyChanged) || listed(item.block)) ?? []
-  // Match the oldest save that produced the focused Policy version (where that version originated).
   const target = focus ? items.filter(item => item.policyChanged && item.policyVersion.startsWith(focus)).at(-1) : undefined
   const scroll = (element: HTMLLIElement | null) => { if (element
     && !element.dataset.scrolled) { element.dataset.scrolled = '1'; element.scrollIntoView?.({ block: 'center' }) } }
@@ -183,11 +175,9 @@ function RowsField({ field, value, saved, onChange, labels, refreshLabels }: {
   const key = field.columns[0]!
   const savedKeys = new Set((Array.isArray(saved) ? saved as Row[] : []).map(row => row[key.key]))
   const choose = key.type === 'text' && key.choose && Object.keys(labels).length ? localized(t, key.choose) : ''
-  // Exclude options already selected in another row.
   const choices = (id: string) => Object.entries(labels).filter(([option]) => option === id
     || !rows.some(other => other[key.key] === option)).sort(byName)
   const blank = Object.fromEntries(field.columns.map(column => [column.key, column.type === 'select' ? column.options[0]!.value : '']))
-  // Summarize a row by its second column only when that column is free text (e.g., a display name), not a select option.
   const named = field.columns[1]?.type === 'text' ? field.columns[1] : undefined
   const rowName = (row: Row) => (named && row[named.key]) || labels[row[key.key] ?? ''] || row[key.key] || ''
   const cell = (row: Row, index: number, column: Column) => {

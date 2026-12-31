@@ -1,4 +1,3 @@
-/** Source status view: health, 24-hour trigger counts, and recently filtered or dropped messages per Source instance. */
 import { threadKey } from '../../core/index.ts'
 import type { Deployment } from '../../deployment.ts'
 import type { Health } from '../../sources/host.ts'
@@ -9,7 +8,6 @@ import { dayAgo, snapshot, type ViewHost } from './records.ts'
 import { preview } from './text.ts'
 
 export type HealthMap = Record<string, Health>
-/** Resolves health entries for a Source instance, treating stale `sourceOff` entries on an enabled Source as `starting`. */
 export function sourceHealth(sources: SourceRegistry, instance: SourceInstance, health: HealthMap) {
   const kind = sources.kind(instance.kind)
   const starting: Health = { state: 'starting', detail: '' }
@@ -20,15 +18,11 @@ export function sourceHealth(sources: SourceRegistry, instance: SourceInstance, 
   return { id: instance.id, title: kind?.title ?? { zh: instance.id, en: instance.id }, health: parts }
 }
 export interface SetupState {
-  /** Resolved deployment facts; undefined while waiting for initial setup. */
   deployment?: Deployment | undefined
-  /** Setup failure that stops all Sources. */
   problem?: SetupProblem | undefined
-  /** Feishu bot check failure that pauses only the Feishu Source. */
   feishuProblem?: SetupProblem | undefined
 }
 export const problemOf = (id: string, setup: SetupState) => [setup.problem, setup.feishuProblem].find(problem => problem?.place === id)
-/** Source lifecycle state in priority order: missing kind, disabled, setup/part error, blocked on global setup, starting, paused, or ready. */
 export type SourceState = 'missing' | 'off' | 'error' | 'setup' | 'starting' | 'paused' | 'ready'
 function sourceState(instance: SourceInstance & { installed: boolean }, parts: { state: string }[], setup: SetupState): SourceState {
   if (!instance.installed) return 'missing'
@@ -56,9 +50,7 @@ export function sourcesStatus(host: ViewHost, health: HealthMap, setup: SetupSta
   })
 }
 export type SourceStatusView = ReturnType<typeof sourcesStatus>[number]
-/** Replies dropped in the last 24 hours, enriched with their associated ticket and thread. */
 export function droppedReplies({ store, links }: Pick<ViewHost, 'store' | 'links'>) {
-  // Fetch the exact 24-hour dropped count so this list's length matches the overview's `dropped` metric.
   return store.read.droppedReplies(store.read.droppedSince(dayAgo())).map(item => {
     const ticket = item.ticketId ? store.tickets.get(item.ticketId) : undefined
     const { triggerId } = links(item.channel)

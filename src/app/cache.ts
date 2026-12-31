@@ -1,7 +1,3 @@
-/**
- * In-memory LRU cache bounded by total UTF-16 code units, always retaining the most recently inserted entry.
- * Runtime uses separate instances to cache paginated resource snapshots for `orchestrator_read` and resolved Feishu message links for search and cards.
- */
 export class TextCache {
   private readonly texts = new Map<string, string>()
   private size = 0
@@ -22,6 +18,5 @@ export class TextCache {
       this.size -= value.length
     }
   }
-  /** Entries ordered from least to most recently used. */
   entries(): IterableIterator<[string, string]> { return this.texts.entries() }
 }

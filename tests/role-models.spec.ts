@@ -1,4 +1,3 @@
-/** Role default-model seeding over DSH's in-memory Session: the first request uses the role model without changing the host default. */
 import { afterEach, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -8,11 +7,6 @@ import { initializeRoleModel } from '../src/app/role-models.ts'
 const contexts: Context[] = []
 afterEach(async () => { await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose())); vi.restoreAllMocks() })
 type RecordedEvent = { type: string; data: any }
-/**
- * The slice of DSH 0.3's `Session` that role-model seeding touches: durable events in append order, the latest request header,
- * and both append forms (the single-event overload and the batch form that 0.4 keeps). DSH's real `Session` class lives in
- * `@deepseek-ai/dsh-session-store` and can only be built over SessionData, which a unit test here does not own.
- */
 class RecordingSession {
   readonly id = 'role-model'
   readonly events: RecordedEvent[] = []
@@ -36,7 +30,6 @@ class RecordingSession {
 }
 async function fixture() {
   const ctx = new Context(); contexts.push(ctx)
-  // DSH 0.3's SystemPrompt injects `sessionProjections`; no Session is assembled here, so a registration handle is enough.
   ctx.reflect.provide('sessionProjections', { register: vi.fn(async () => ({ stateOf: () => ({}), readerFor: () => () => ({}), dispose: async () => {} })) })
   await ctx.plugin(SystemPrompt)
   const resolve = vi.fn(async value => value)
@@ -46,7 +39,6 @@ async function fixture() {
   const session = new RecordingSession()
   const agent = { ctx, session } as unknown as Agent
   const fallback = { provider: 'host', model: 'default', reasoningEffort: ReasoningEffortId('high') }
-  /** DSH's own route for a step: the latest recorded request header or pending selection, else the Agent's initial options. */
   const current = (): ModelSelection => {
     let selection: ModelSelection = fallback
     for (const event of session.snapshotEvents()) {
@@ -71,7 +63,6 @@ it('keeps prompt variables and initial routing on the role model without saving 
   expect(agent.session.snapshotEvents().some(event => event.type === 'model/selection')).toBe(true)
   expect(flush).toHaveBeenCalledOnce()
   record(selected)
-  // A retry of the same assembled step keeps the same model even after the header is persisted.
   expect(await request()).toEqual(selected)
   await ctx.systemPrompt.assemble()
   expect(await request()).toEqual(selected)

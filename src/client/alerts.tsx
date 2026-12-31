@@ -1,4 +1,3 @@
-/** Throughput alerts settings: threshold, consecutive low steps, cooldown, and the Channel notices go to. */
 import { LIMITS } from '../limits.ts'
 import type { SettingsView } from './api.ts'
 import { InfoTip, Input, Switch } from './controls.tsx'

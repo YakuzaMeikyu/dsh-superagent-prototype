@@ -1,4 +1,3 @@
-/** Context-aware shared UI widgets: page/section headers, timestamps, Markdown rendering, and confirmation actions. */
 import { Fragment, useState, type ReactNode } from 'react'
 import type { SetupProblem } from '../setup.ts'
 import { Button, Icon, InfoTip, Modal, StateDot, type DotState, type IconName } from './controls.tsx'
@@ -48,7 +47,6 @@ function Inlines({ parts }: { parts: Inline[] }) {
     : part.kind === 'link' ? <a key={index} className="dt-inline-link" href={part.url} title={part.url} {...external}>{part.text}</a>
     : <Fragment key={index}>{part.text}</Fragment>)}</>
 }
-/** Renders a safe Markdown subset (headings, lists, paragraphs, bold, inline code, links) without interpreting raw HTML. */
 export function MarkdownLite({ text }: { text: string }) {
   const { t } = usePanel()
   return <div className="dt-md">{markdownBlocks(readableMarkers(t, text)).map((block, index) => {
@@ -130,7 +128,6 @@ export function PageHead({ title, children }: { title: ReactNode; children?: Rea
     <div className="dt-page-title"><h2>{title}</h2>{children && <span className="dt-actions">{children}</span>}</div>
   </div>
 }
-/** Trigger a host setup re-check and restart, prompting for confirmation when running Assignments would be interrupted. */
 export function CheckSetupButton() {
   const { t, call, notify, restart } = usePanel()
   const { running } = usePanelData()

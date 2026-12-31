@@ -1,4 +1,3 @@
-/** Resolves packaged asset paths from either the source tree or the compiled lib/ output. */
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,7 +10,7 @@ export function packageRoot(): string {
     const manifest = join(directory, 'package.json')
     if (existsSync(manifest)) {
       try { if ((JSON.parse(readFileSync(manifest, 'utf8')) as { name?: string }).name === '@yakuzaryo/dsh-superagent') return cached = directory }
-      catch { /* A foreign package.json on the way up is not this package. */ }
+      catch {  }
     }
     directory = dirname(directory)
   }

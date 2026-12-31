@@ -1,25 +1,16 @@
-/** Same-origin client and polling hook for the orchestrator management API. */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Api, ApiRequest, ApiResponse } from '../app/api.ts'
 import { USER_ERRORS, type UserErrorCode } from '../core/errors.ts'
 import type { TicketStage } from '../core/stage.ts'
 import type { SetupProblem } from '../setup.ts'
 
-/** Host rejection identified by a structured user error code and interpolation values. */
 export interface UserFailure { code: UserErrorCode; values: Record<string, string> }
-/**
- * Represents a failed management API request with a localized message and structured diagnostic details.
- * Thrown by API callers and inspected by UI views and draft state to distinguish validation issues, missing records,
- * and unreachable hosts (`details.unreachable` is set when `dsh-superagent` did not answer at all, such as during a restart,
- * in which case a 404 does not mean a record is missing).
- */
 export class ApiError extends Error {
   constructor(message: string, readonly status: number,
     readonly details: { issues?: { path: string; message: string }[]; setup?: SetupProblem; user?: UserFailure; unreachable?: boolean } = {}) {
     super(message)
   }
   get issues() { return this.details.issues ?? [] }
-  /** True when the host confirmed the record does not exist, rather than being unreachable. */
   get missing() { return this.status === 404 && !this.details.unreachable }
 }
 export interface ApiMessages {
@@ -29,7 +20,6 @@ export interface ApiMessages {
 }
 const isUserError = (code: unknown): code is UserErrorCode => typeof code === 'string' && Object.hasOwn(USER_ERRORS, code)
 
-/** Calls one management endpoint; the `x-orchestrator-request` header marks the request as originating from this page. */
 async function api<T>(messages: ApiMessages, path: string, method: string, body?: unknown): Promise<T> {
   let response: Response
   const json = body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
@@ -46,7 +36,6 @@ async function api<T>(messages: ApiMessages, path: string, method: string, body?
       values?: Record<string, string> }
     const issues = Array.isArray(failure.issues) ? failure.issues as { path: string; message: string }[] : []
     const user = isUserError(failure.code) ? { code: failure.code, values: failure.values ?? {} } : undefined
-    // dsh-superagent always responds with a body; an empty 404 comes from the DSH web server when dsh-superagent routes are unmounted during startup or restart.
     const { status } = response
     const message = failure.setup ? messages.setup(failure.setup) : user ? messages.user(user)
       : typeof failure.error === 'string' ? failure.error : !text && status === 404 ? messages.notRunning
@@ -59,11 +48,6 @@ async function api<T>(messages: ApiMessages, path: string, method: string, body?
 
 const HIDDEN_FACTOR = 6
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b)
-/**
- * Poll an endpoint while mounted, backing off when the document is hidden.
- * Preserves the last successful value across dependency changes and errors, skips state updates when the response is unchanged,
- * and drops stale responses when `deps` or `intervalMs` changes start a new subscription.
- */
 export function usePoll<T>(load: () => Promise<T>, deps: readonly unknown[], intervalMs = 5000) {
   const [state, setState] = useState<{ data?: T; error?: Error }>({})
   const loader = useRef(load)
@@ -72,7 +56,6 @@ export function usePoll<T>(load: () => Promise<T>, deps: readonly unknown[], int
   useEffect(() => {
     let active = true
     let timer: ReturnType<typeof setTimeout> | undefined
-    // Serialize requests so a manual reload after a mutation runs after the current poll finishes.
     let queue = Promise.resolve()
     const once = async () => {
       clearTimeout(timer)
@@ -91,7 +74,6 @@ export function usePoll<T>(load: () => Promise<T>, deps: readonly unknown[], int
     void run()
     document.addEventListener('visibilitychange', shown)
     return () => { active = false; clearTimeout(timer); document.removeEventListener('visibilitychange', shown) }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, intervalMs])
   const reload = useCallback(() => refresh.current(), [])
   return { data: state.data, error: state.error, reload }
@@ -104,7 +86,6 @@ export const DECISION_KINDS: Readonly<Record<DecisionFilter, string>> = { work: 
 
 export type Call = <K extends keyof Api>(route: K, ...request: {} extends ApiRequest<K> ? [request?: ApiRequest<K>] : [request: ApiRequest<K>])
   => Promise<ApiResponse<K>>
-/** Build a typed route caller that resolves localized error messages on each request. */
 export function caller(messages: () => ApiMessages): Call {
   return (route, ...[request]) => {
     const [method, pattern] = route.split(' ') as [string, string]

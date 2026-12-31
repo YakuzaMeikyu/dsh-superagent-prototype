@@ -1,4 +1,3 @@
-/** The durable effect queue: coalescing, per-kind limits, retries with backoff, health and shutdown. */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -179,7 +178,6 @@ it('queues an effect after a restart behind the ones that waited, for a kind tha
   await vi.waitFor(() => expect(effects.pending('relay', 'first')).toBe(true))
   const drained = effects.drain()
   hold.resolve(); await drained
-  // Sequence numbers continue across restarts so newly queued effects run after existing pending ones.
   const next = new Effects(store, new HealthBoard(), () => clock)
   next.enqueue('relay', 'third', relay('c'))
   next.start()

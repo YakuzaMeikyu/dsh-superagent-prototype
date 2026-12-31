@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "features": {
+    "superagent": {
+      "description": "dsh-superagent 插件在 DSH 0.3.0 下的构建、测试与真实 profile 启动验证",
+      "finishCondition": "在 DSH 0.3.0 CLI 下，lint、typecheck、vitest 单元测试与 pnpm build 全部通过；pnpm pack 生成的 @yakuzaryo/dsh-superagent tarball 能安装进全新 DSH profile，组合配置包含插件与 GitHub/Feishu 入口，DSH 能真实启动并在管理 API 返回健康的 runtime；最终 manifest 的 git_sha 等于当前提交且工作区干净。",
+      "checks": [
+        { "name": "lint: 禁止注释检查", "run": "pnpm lint", "timeoutSeconds": 120 },
+        { "name": "typecheck: TypeScript 类型检查", "run": "pnpm typecheck", "timeoutSeconds": 180 },
+        { "name": "test: vitest 单元测试", "run": "pnpm test", "timeoutSeconds": 600 },
+        { "name": "build: pnpm build 构建插件", "run": "pnpm build", "timeoutSeconds": 300 },
+        { "name": "dsh-0.3-profile: 真实 DSH 0.3.0 profile 安装与启动", "run": "node scripts/e2e-dsh.mjs", "timeoutSeconds": 420 }
+      ],
+      "artifacts": [".task/dsh-e2e/report.txt", ".task/dsh-e2e/profile-dump.txt"]
+    }
+  }
+}

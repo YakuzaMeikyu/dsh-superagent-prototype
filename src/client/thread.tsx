@@ -1,4 +1,3 @@
-/** Thread detail page: Trigger timeline with gap-free pagination, Decisions, subscribed Tickets, and correlated Threads. */
 import { useEffect, useState, type ReactNode } from 'react'
 import { ApiError, usePoll, type ThreadPageView, type TriggerRow } from './api.ts'
 import { Button, DisclosureRow, Icon, Tag } from './controls.tsx'
@@ -8,7 +7,6 @@ import { DecisionLine, Earlier, TicketLine, automatedRuns } from './rows.tsx'
 import { actorName, errorText, readableMarkers, reasonLabel, valueLabel, when, type T } from './text.ts'
 import { ActionLink, ClampText, ConfirmButton, Hint, LoadState, PageHead, Section, When } from './widgets.tsx'
 
-/** Disposition tags for a Trigger; omits `ignore` (the common case) and suppresses fanout tags when every target Ticket is already listed in `subscribed`. */
 function triggerTags(t: T, trigger: TriggerRow, subscribed?: Set<string>): ReactNode {
   const d = trigger.disposition
   const tags: ReactNode[] = []
@@ -65,10 +63,6 @@ function mergeTimeline(newest: ThreadPageView, older: Older | undefined): Thread
   return { ...newest, timeline: byTime([...older.triggers, ...newest.timeline]), earlier: older.cursor }
 }
 const PAGE = 50
-/**
- * Manage a Thread's timeline across live polling, deep-linked `target` Triggers, and manual pagination.
- * Fills any gap between the latest polled page and older loaded pages before merging so the timeline remains contiguous.
- */
 function useThreadTimeline(key: string, target: string | undefined) {
   const { call, notify } = usePanel()
   const [older, setOlder] = useState<Older>()
@@ -117,7 +111,6 @@ export function ThreadPage({ id, target }: { id: string; target?: string }) {
     title={t('term.thread')} />{error instanceof ApiError && error.missing ? <Hint>{t('threadNotFound')}</Hint> : <LoadState
       error={error} loading />}</>
   const subscribed = new Set(data.tickets.map(ticket => ticket.id))
-  // Never fold a deep-linked `target` Trigger into an automated run.
   const sender = (trigger: TriggerRow) => !trigger.human && trigger.id !== target ? `${trigger.actor.source}:${trigger.actor.id}`
     : undefined
   const unsubscribe = async () => {

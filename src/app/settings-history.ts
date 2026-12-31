@@ -1,4 +1,3 @@
-/** Computes structured settings diffs across saved revisions for display in the management panel. */
 import type { FieldSpec } from '../sources/kind.ts'
 import type { SourceRegistry } from '../sources/registry.ts'
 import { KV } from '../kv.ts'
@@ -6,13 +5,11 @@ import { AlertConfigSchema, PricingConfigSchema } from '../policy.ts'
 import type { Store, SettingsVersion } from './store.ts'
 
 type SourceSettings = SettingsVersion['settings']['sources'][string]
-/** Change codes localized by the web panel as `change.<code>`. */
 export type SettingsChangeCode = 'ruleAdded' | 'ruleRenamed' | 'ruleInstruction' | 'ruleEnabled' | 'ruleDisabled' | 'ruleRemoved'
   | 'sourceEnabled' | 'sourceDisabled' | 'sourceField' | 'sourceRowsAdded' | 'sourceRowsRemoved' | 'sourceRowsChanged' | 'sourceAdmission'
   | 'mode' | 'timeout' | 'evalModel' | 'executorModel' | 'maxWorkers' | 'paused' | 'resumed' | 'executionDirectory' | 'prepareCommand'
   | 'blockedCommands' | 'alertsEnabled' | 'alertsDisabled' | 'alertThreshold' | 'alertMinDecode' | 'alertSteps' | 'alertCooldown'
   | 'alertChannel' | 'pricingCurrency' | 'pricingRates'
-/** A single settings diff entry rendered by the panel using `change.<code>` and field labels from the Source listing. */
 export interface SettingsChange {
   code: SettingsChangeCode; items?: string[]; from?: string | number | boolean; to?: string | number | boolean; name?: string; source?: string
   field?: string; part?: true
@@ -27,7 +24,6 @@ function fieldChanges(id: string, fields: readonly FieldSpec[], a: Record<string
     if (field.type === 'rows') {
       const rowKey = field.columns[0]!.key
       const rows = (value: unknown) => new Map((Array.isArray(value) ? value as Record<string, unknown>[] : []).map(row => [String(row[rowKey]), row]))
-      // Prefer the second column (human-readable label) over the row key when naming changed rows.
       const label = (row: Record<string, unknown> | undefined, item: string) => String((field.columns[1] && row?.[field.columns[1].key]) || item)
       const old = rows(from), next = rows(to)
       const added = [...next.keys()].filter(item => !old.has(item)).map(item => label(next.get(item), item)), removed = [...old.keys()].filter(item => !next.has(item)).map(item => label(old.get(item), item))
@@ -58,10 +54,8 @@ function settingsChanges(before: SettingsVersion['settings'], after: SettingsVer
   for (const rule of before.policy.rules) if (!after.policy.rules.some(item => item.id === rule.id)) changes.push({ code: 'ruleRemoved', name: rule.name })
   for (const id of new Set([...Object.keys(before.policy.sources), ...Object.keys(after.policy.sources)])) {
     const policy = sources.kind(id)?.policy
-    // Validate source-specific policy fields separately from the shared admission table.
     const fill = (value: Record<string, unknown> | undefined) => { const { admission: _admission, ...rest } = value ?? {}; return policy ? policy.schema.parse(rest) : rest }
     changes.push(...fieldChanges(id, policy?.fields ?? [], fill(before.policy.sources[id]), fill(after.policy.sources[id]), true))
-    // Admission tables map receiving scopes rather than form fields, so summarize any table change as one entry per Source.
     if (JSON.stringify(before.policy.sources[id]?.admission ?? {}) !== JSON.stringify(after.policy.sources[id]?.admission ?? {})) changes.push({ code: 'sourceAdmission', source: id, part: true })
   }
   if (before.eval.mode !== after.eval.mode) changes.push({ code: 'mode', from: before.eval.mode, to: after.eval.mode })
@@ -91,11 +85,9 @@ function settingsChanges(before: SettingsVersion['settings'], after: SettingsVer
   for (const id of new Set([...Object.keys(before.sources), ...Object.keys(after.sources)])) changes.push(...sourceChanges(id, before.sources[id], after.sources[id], sources))
   return changes
 }
-/** Compute changes between two revisions, returning null if a historical revision fails current source schema validation. */
 function changesOf(before: SettingsVersion['settings'], after: SettingsVersion['settings'], sources: SourceRegistry): SettingsChange[] | null {
   try { return settingsChanges(before, after, sources) } catch { return null }
 }
-/** Return recent settings revisions newest-first with their computed diffs and notified tickets. */
 export function policyHistory(store: Store, sources: SourceRegistry, policyVersionValue: string) {
   const versions = store.settingsHistory(30)
   return { current: store.get(KV.settings.revision) ?? 0, policyVersion: policyVersionValue,

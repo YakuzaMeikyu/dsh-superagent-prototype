@@ -1,7 +1,3 @@
-/**
- * Runtime settings schemas, assessment validation, and policy gate evaluation.
- * Who may originate work is configured per Source in that Source's own identities; the Policy never maps a person across Sources.
- */
 import { LIMITS } from './limits.ts'
 import { z } from 'zod'
 import { ADMISSION_DEFAULTS, type Admission, type AdmissionCell, type AdmissionRow } from './admission.ts'
@@ -22,7 +18,6 @@ export const AdmissionDirectionSchema = z.object({
   evidence: z.string().trim().min(1).max(700),
 }).strict()
 export type AdmissionDirection = z.infer<typeof AdmissionDirectionSchema>
-/** Check whether an assessment established implementation intent and a settled target without open design decisions. */
 export function directionAllowed(value: unknown): value is AdmissionDirection {
   const result = AdmissionDirectionSchema.safeParse(value)
   return result.success && result.data.implementation_requested && result.data.target_basis !== 'undetermined' && !result.data.requires_design_decision
@@ -31,12 +26,6 @@ export interface Assessment {
   decision: 'accept' | 'ignore' | 'unavailable'; rule_assessments: RuleAssessment[]; direction: unknown
   title: string; scope: string; reason: string; intent_evidence?: string | null; acknowledgement?: string | null; worktree_name?: string
 }
-/**
- * Validate an assessment against enabled rules and convert it into an engine `AssessmentOutcome`.
- * Acceptance requires a settled direction, at least one matched enabled rule, and `intent_evidence`, and accepts an
- * inferred candidate only in `auto` mode (otherwise recording it as `would_accept`).
- * @throws when `rule_assessments` does not cover every enabled rule exactly once, or an accept omits `intent_evidence`.
- */
 export function assessmentOutcome(assessment: Assessment, settings: Pick<Settings, 'policy' | 'eval'>, strength: Strength): AssessmentOutcome {
   const enabled = settings.policy.rules.filter(rule => rule.enabled)
   const judged = assessment.rule_assessments
@@ -63,7 +52,6 @@ const DEFAULT_RULES = [
   { id: 'copy', name: 'Copy fixes', enabled: true, instruction: 'Explicit requests to correct a typo, wording, punctuation or existing translation. Preserve product promises and business meaning.' },
   { id: 'visual', name: 'Visual fixes', enabled: true, instruction: 'Explicit implementation requests for local spacing, alignment, overflow or styling, with a specified target or an objectively established existing standard/correct state to restore. Locating an element or calling it inconsistent, unattractive or hard to understand does not establish a target. Do not invent visual style, information hierarchy, rendering or interaction decisions. No redesign, new interaction or behavior. A known spacing defect does not authorize adjacent undefined restyling; assess only a clearly separable authorized scope. If direction or scope is unsettled, observe only: no acknowledgement, worker or unsolicited question.' },
 ]
-/** An assessment rule; its instruction may also specify PR reviewers and whether to wait for their approval. */
 export const RuleSchema = z.object({ id: RuleIdSchema, name: z.string().trim().min(1).max(LIMITS.ruleName), enabled: z.boolean(),
   instruction: z.string().trim().min(1).max(LIMITS.ruleInstruction) }).strict()
 export type Rule = z.infer<typeof RuleSchema>
@@ -87,7 +75,6 @@ export const EvalConfigSchema = z.object({
 }).strict()
 const CommandNameSchema = z.string().regex(/^[A-Za-z0-9._-]+$/).refine(name => name !== '.' && name !== '..', 'Not a command name')
   .refine(name => !WORKER_COMMANDS.includes(name), `${WORKER_COMMANDS.join(', ')} cannot be blocked`)
-/** Executor settings: worker model, concurrency, ticket directory root (empty defaults to `<stateDir>/work`), `prepare` command, and blocked commands. */
 export const ExecutorConfigSchema = z.object({
   model: RoleModelSchema.nullable().default(null),
   maxWorkers: z.number().int().min(LIMITS.maxWorkers.min).max(LIMITS.maxWorkers.max).default(3),
@@ -96,9 +83,7 @@ export const ExecutorConfigSchema = z.object({
   blockedCommands: z.array(CommandNameSchema).default([]),
 }).strict()
 export const SourceInstanceSchema = z.object({ enabled: z.boolean().default(true), config: z.record(z.string(), z.unknown()).default({}) }).strict()
-/** Target of a system notice sent through an installed Source's Channel, such as a throughput alert. */
 export const AlertChannelSchema = z.object({ source: z.string().regex(/^[a-z][a-z0-9-]*$/), address: z.record(z.string(), z.string()).default({}) }).strict()
-/** Throughput alert settings: the threshold and cooldown of a low-throughput step, and the Channel a notice goes to. */
 export const AlertConfigSchema = z.object({
   enabled: z.boolean().default(false),
   minTokensPerSecond: z.number().min(LIMITS.throughputMinTokensPerSecond.min).max(LIMITS.throughputMinTokensPerSecond.max).default(50),
@@ -108,10 +93,6 @@ export const AlertConfigSchema = z.object({
   channel: AlertChannelSchema.nullable().default(null),
 }).strict()
 export type AlertConfig = z.infer<typeof AlertConfigSchema>
-/**
- * Price of one model route in currency units per million tokens; cache traffic is priced separately.
- * Off-peak prices are the base fields; peak fields apply during DeepSeek peak hours and fall back to the base field when omitted.
- */
 export const TokenPriceSchema = z.object({
   input: z.number().finite().min(LIMITS.pricePerMillion.min).max(LIMITS.pricePerMillion.max),
   output: z.number().finite().min(LIMITS.pricePerMillion.min).max(LIMITS.pricePerMillion.max),
@@ -123,7 +104,6 @@ export const TokenPriceSchema = z.object({
   peakCacheWrite: z.number().finite().min(LIMITS.pricePerMillion.min).max(LIMITS.pricePerMillion.max).nullable().optional(),
 }).strict()
 export type TokenPrice = z.infer<typeof TokenPriceSchema>
-/** DeepSeek official CNY list prices per million tokens (off-peak base, peak double); operators edit them to match their bills. */
 export const DEFAULT_PRICING_RATES: Readonly<Record<string, TokenPrice>> = {
   'deepseek-official/deepseek-flash': { input: 1, output: 4, cacheRead: 0.02, cacheWrite: 0,
     peakInput: 2, peakOutput: 8, peakCacheRead: 0.04, peakCacheWrite: 0 },
@@ -131,7 +111,6 @@ export const DEFAULT_PRICING_RATES: Readonly<Record<string, TokenPrice>> = {
     peakInput: 9, peakOutput: 27, peakCacheRead: 0.3, peakCacheWrite: 0 },
 }
 const PricingKeySchema = z.string().trim().min(3).max(200).regex(/^[^/\s]+\/\S+$/, 'Use provider/model')
-/** Token prices per provider/model route (off-peak base plus optional peak rates) and the currency symbol shown with computed costs. */
 export const PricingConfigSchema = z.object({
   currency: z.string().trim().min(1).max(LIMITS.currencySymbol).default('¥'),
   rates: z.record(PricingKeySchema, TokenPriceSchema).default(() => ({ ...DEFAULT_PRICING_RATES })),
@@ -152,17 +131,12 @@ export type SettingsSave = SettingsBlock | 'pause'
 export type SettingsOrigin = 'panel' | 'tool' | 'sync'
 
 export const POLICY_REVISION = 'mandate-v3'
-/**
- * Compute a version hash for settings that affect work authorization.
- * Changes to models, concurrency, pause state, or polling intervals do not invalidate existing decisions.
- */
 export function policyVersion(settings: Settings): string {
   return key(POLICY_REVISION, JSON.stringify({ rules: settings.policy.rules, mode: settings.eval.mode, sources: settings.policy.sources }))
 }
 export function allowedSender(settings: Settings, actor: ActorRef): z.infer<typeof AllowedSchema> | undefined {
   return settings.policy.sources[actor.source]?.allowed.find(entry => sameName(entry.id, actor.id))
 }
-/** Look up `actor` in the Source's `bots` policy list (validated by the Source's kind), whose messages are admitted as inferred candidates at most. */
 export function listedBot(settings: Settings, actor: ActorRef): z.infer<typeof AllowedSchema> | undefined {
   const bots = z.array(AllowedSchema).catch([]).parse(settings.policy.sources[actor.source]?.bots ?? [])
   return bots.find(entry => sameName(entry.id, actor.id))
@@ -170,7 +144,6 @@ export function listedBot(settings: Settings, actor: ActorRef): z.infer<typeof A
 export const anyoneAllowed = (settings: Settings): boolean => Object.values(settings.policy.sources).some(part => part.allowed.length > 0)
 const senderName = (entry: z.infer<typeof AllowedSchema>): string => entry.name || entry.id
 
-/** Check whether a thread has tickets of its own (excluding context-only subscriptions). */
 const participating = (thread: Thread, tickets: Ticket[]): boolean =>
   [...thread.subscriptions, ...tickets.map(ticket => ticket.id)].some(id => !thread.context?.includes(id))
 const listened = (sources: SourceScope, source: string, meta: Record<string, unknown>) => sources.scope({ source, meta })
@@ -183,7 +156,6 @@ function admissionOf(settings: Settings, source: string, row: string | undefined
 }
 const STRENGTH: Readonly<Record<Admission, number>> = { ignore: 0, inferred: 1, explicit: 2 }
 
-/** Compute how a settings change from `old` to `now` affects the authorization or matched rules of each open ticket. */
 export function policyEffects(tickets: readonly Ticket[], old: Settings, now: Settings, scope: (settings: Settings) => SourceScope):
   Map<string, PolicyEffect> {
   const before = settingsPolicy(old, scope(old)), after = settingsPolicy(now, scope(now))
@@ -196,7 +168,6 @@ export function policyEffects(tickets: readonly Ticket[], old: Settings, now: Se
     })
     const effect: PolicyEffect = rules.length ? { rules } : {}
     if (before.revalidate(ticket.mandate) && !after.revalidate(ticket.mandate)) {
-      // With the previous accept mode and rules, the Mandate holds unless the sender or receiving scope lost authorization.
       const asBefore = { ...now, eval: old.eval, policy: { ...now.policy, rules: old.policy.rules } }
       if (!settingsPolicy(asBefore, scope(now)).revalidate(ticket.mandate)) {
         Object.assign(effect, { requesterAllowed: false, requester: ticket.mandate.actor })
@@ -206,11 +177,9 @@ export function policyEffects(tickets: readonly Ticket[], old: Settings, now: Se
   }
   return effects
 }
-/** Build the active Policy for gating incoming Triggers and revalidating existing Ticket Mandates. */
 export function settingsPolicy(settings: Settings, sources: SourceScope): Policy {
   const version = policyVersion(settings)
   const mode = settings.eval.mode
-  /** Gate non-human triggers: only listed bots (as inferred candidates) and senderless system/CI events may pass; other bots are rejected. */
   const machineGate = (trigger: Trigger): GateResult => {
     const bot = trigger.actor.id ? listedBot(settings, trigger.actor) : undefined
     if (trigger.actor.id && !bot) return { admissible: false, reason: 'not_human' }
@@ -239,13 +208,10 @@ export function settingsPolicy(settings: Settings, sources: SourceScope): Policy
       const recorded = { source: trigger.source, scope: trigger.meta, ...row === undefined ? {} : { row }, ...allowed ? { sender: senderName(allowed) } : {} }
       if (allowed && trigger.addressed) return { admissible: true, strength: 'explicit', basis: { ...recorded, via: 'addressed', addressed: trigger.addressed } }
       const cell = admissionCell(!!allowed, !!trigger.addressed)!
-      // Unaddressed messages only use the admission table when the Source observes all messages in that scope.
       const receivable = !!trigger.addressed || (scope.listened && scope.observed)
       const admission = receivable ? admissionOf(settings, trigger.source, row, cell) : 'ignore'
       const basis = { ...recorded, via: 'admission' as const, cell, ...trigger.addressed ? { addressed: trigger.addressed } : {} }
-      // Check explicit admission cells before thread follow-ups so a thread's tickets never weaken an explicit request to a follow-up.
       if (admission === 'explicit') return { admissible: true, strength: 'explicit', basis }
-      // Direct-message threads belong to one sender (no follow-up for others), and inferred follow-ups require an accept mode other than off (when off, the table decides).
       if (!(trigger.addressed === 'direct' && !allowed) && (allowed || mode !== 'off') && participating(thread, tickets)) {
         return { admissible: true, strength: allowed ? 'explicit' : 'inferred', basis: { ...recorded, via: 'followup' } }
       }
@@ -254,30 +220,23 @@ export function settingsPolicy(settings: Settings, sources: SourceScope): Policy
     },
     admitsInferred: rules => mode === 'auto' && rules.length > 0 && rules.every(id => settings.policy.rules.some(rule => rule.enabled && rule.id === id)),
     revalidate(mandate: Mandate) {
-      // Revalidation rules follow docs/002 (Eval path; Resume revalidates).
       const { basis } = mandate
       const { source } = basis
       const current = source && basis.scope ? listened(sources, source, basis.scope) : undefined
       if (current && !current.listened) return false
       const rulesOn = (rules: string[] | undefined) => (rules ?? []).every(id => settings.policy.rules.some(rule => rule.enabled && rule.id === id))
-      // Explicit follow-ups remain valid; inferred follow-ups require auto mode and enabled matched rules.
       if (basis.via === 'followup') return mandate.strength === 'explicit' || (mode === 'auto' && rulesOn(basis.rules))
-      // A bot's candidate holds only while the bot remains on its Source's bot list and passes the observation checks below.
       if (basis.via === 'bot' && !listedBot(settings, mandate.actor)) return false
-      // An admission-table Mandate holds while the sender's current cell still grants at least the original strength.
       if (basis.via === 'admission') {
         const { cell } = basis
         const listed = !!allowedSender(settings, mandate.actor)
-        // A listed sender who addresses the agent is always explicit and uses no table cell.
         if (cell === 'unlistedAddressed' && listed) return true
-        // A sender added to the allowed list since acceptance moves to the listed cell, and still undergoes observation checks below.
         const now = cell === 'unlistedUnaddressed' && listed ? 'listedUnaddressed' : cell
         if (now === 'listedUnaddressed' && !listed) return false
         const admission = admissionOf(settings, source ?? '', current?.listened ? current.row : undefined, now)
         if (STRENGTH[admission] < STRENGTH[mandate.strength]) return false
         if (mandate.strength === 'explicit') return true
       } else if (basis.via !== 'bot' && !allowedSender(settings, mandate.actor)) return false
-      // Observed/inferred Mandates hold only while auto mode is active and all matched rules remain enabled.
       if ((basis.via === 'admission' || basis.via === 'listed' || basis.via === 'bot') && basis.observation) return mode === 'auto' && rulesOn(basis.rules)
       return true
     },

@@ -20,9 +20,16 @@ jobs:
           node-version: 26.13.1
           registry-url: https://registry.npmjs.org
           cache: pnpm
+      - name: Install PFK
+        run: npm install -g @yakuzaryo/project-framework-kit@0.3.0
+      - name: Install DSH 0.3.0 CLI
+        run: npm install -g @deepseek-ai/dsh@0.3.0-rc.5
+      - name: Show DSH version
+        run: dsh --version
       - run: test "v$(jq -r .version package.json)" = "$GITHUB_REF_NAME"
       - run: pnpm install --frozen-lockfile
-      - run: pnpm check
+      - run: pnpm lint
+      - run: pnpm verify run --feature superagent
       - run: pnpm publish --access public --provenance --no-git-checks
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

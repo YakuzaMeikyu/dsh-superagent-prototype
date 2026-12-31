@@ -1,4 +1,3 @@
-/** Projects active model budget retry waits from session event streams without modifying retry policy or logs. */
 export interface RetryHealthEvent { readonly type: string; readonly seq: number; readonly time: number; readonly data: unknown }
 export interface BudgetRetryStatus { sessionId: string; provider: string; attempts: number; since: string; lastAt: string }
 type Chain = { id: string; provider: string; status: BudgetRetryStatus }
@@ -6,7 +5,6 @@ type State = { seq: number; turn: number; step: number; ended: boolean; settled:
 const record = (value: unknown): Record<string, unknown> | undefined => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 const ordinal = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
-/** Identify model budget exhaustion from structured failure metadata without inspecting assistant message content. */
 function budgetFailure(value: unknown): boolean {
   const failure = record(value)
   if (!failure) return false
@@ -18,24 +16,18 @@ function budgetFailure(value: unknown): boolean {
     const body = record(JSON.parse(message.slice(message.indexOf('{'))))
     const error = record(body?.error) ?? body
     if (error?.type === 'budget_exceeded' || error?.code === 'budget_exceeded') return true
-  } catch { /* Some providers expose only the known plain-text budget error. */ }
+  } catch {  }
   return /\bBudget has been exceeded(?:!|[.:]|$)/i.test(message)
 }
 
-/**
- * Tracks which managed sessions are currently blocked on model budget retries by observing session lifecycle and retry events.
- * `Sessions` feeds session events into it and mirrors the aggregated retry state into the `models` health entry, while `resources` and views attach per-session retry status to ticket cards.
- */
 export class RetryHealth {
   private readonly sessions = new Map<string, State>()
 
-  /** Replay an ordered native event snapshot; the caller must clear idle or disposed agents afterwards. */
   restore(sessionId: string, events: readonly RetryHealthEvent[]): void {
     this.sessions.delete(sessionId)
     for (const event of events) this.observe(sessionId, event)
   }
 
-  /** Clear active retry status while preserving the sequence watermark against out-of-order events. */
   clear(sessionId: string): void {
     const state = this.sessions.get(sessionId)
     if (state) { state.active = undefined; state.settled = true }
@@ -64,7 +56,7 @@ export class RetryHealth {
       if (event.type === 'turn/end') { state.active = undefined; state.ended = true }
       return
     }
-    if (event.type === 'llm/retry-started') return // A retry attempt starting does not mean the budget failure has recovered.
+    if (event.type === 'llm/retry-started') return 
     if (!['step/start', 'llm/retry', 'assistant/message'].includes(event.type)) return
     if (!ordinal(data.turn) || !ordinal(data.step)) return
     if (data.turn < state.turn || data.turn === state.turn && (state.ended || data.step < state.step)) return

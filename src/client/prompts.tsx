@@ -1,4 +1,3 @@
-/** Prompts settings group: section/skill editor, full composed prompt preview with diffing, and revision history. */
 import { Fragment, useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import type { ApiResponse } from '../app/api.ts'
 import type { PromptConfig, PromptsView } from './api.ts'
@@ -39,7 +38,6 @@ function PromptsEditor({ view, reload }: { view: PromptsView; reload: () => Prom
   const config = draft.value
   const [tab, setTab] = useState<Tab>('edit')
   const [selection, select] = useState(draft.meta?.selection ?? 'communication')
-  // Fall back to the first section when the selected section (e.g., a skill removed by discard) is no longer in the draft.
   const exists = isPart(selection) ? view.parts.some(part => part.key === partKey(selection)) : sectionText(config, selection) !== undefined
   const selected = exists ? selection : 'communication'
   const changed = changedSections(config, saved)
@@ -111,7 +109,6 @@ function PromptSections({ config, view, changed, selected, onSelect, onEdit }: {
       : <TeamEditor config={config} view={view} selected={selected} onSelect={onSelect} onEdit={onEdit} />}
   </div>
 }
-/** Whether an override was edited from a built-in text that has changed since. */
 const updated = (config: PromptConfig, part: BuiltInPart): boolean => {
   const override = config.overrides?.[part.key]
   return !!override?.base && override.base !== part.base
@@ -137,17 +134,12 @@ function TeamEditor({ config, view, selected, onSelect, onEdit }: {
       onChange={event => onEdit(withSection(config, selected, event.target.value))} />
   </div>
 }
-/**
- * A built-in part: its text, the team's override or the built-in one, with a reset; a template says which placeholders it
- * keeps; an override whose built-in text changed since shows the change and offers to keep the team's text or take the new one.
- */
 function BuiltInEditor({ config, view, part, onEdit }: {
   config: PromptConfig; view: PromptsView; part: BuiltInPart; onEdit: (next: PromptConfig, note?: PromptNote) => void
 }) {
   const { t } = usePanel()
   const name = `part/${part.key}`
   const reset = () => onEdit(withOverride(config, part, undefined), { from: { reset: name } })
-  // The built-in text the override was edited from, when this installation kept that one.
   const base = config.overrides?.[part.key]?.base
   const previous = view.defaultChanged.find(item => item.part === part.key && item.base === base)?.previous
   const readBy = part.key.startsWith('skill/') ? 'promptReadBy.skill' : part.roles.length > 1 ? 'promptReadBy.both'
@@ -183,7 +175,6 @@ function FullPrompt({ config, view, dirty, revision, onEdit }: {
   const { t, call, notify } = usePanel()
   const [target, setTarget] = useState<Target>('orchestrator')
   const [compare, setCompare] = useState<'saved' | 'default'>(dirty ? 'saved' : 'default')
-  // Keep the preview paired with the config it was composed from so diffs stay consistent until the next preview arrives.
   const [preview, setPreview] = useState<{ config: PromptConfig; value: Preview }>()
   const [error, setError] = useState<Error>()
   useEffect(() => {
@@ -194,7 +185,6 @@ function FullPrompt({ config, view, dirty, revision, onEdit }: {
   }, [call, config])
   if (!preview || error) return <LoadState loading error={error} />
   const shown = dirty ? compare : 'default'
-  // A built-in skill is a built-in part, by its key.
   const team = isSkill(target) && Object.hasOwn(preview.config.skills, target.slice(6))
   const parts: { name: string; kind: 'team' | 'fixed' | 'generated'; key?: string; heading?: string; text: string }[] = isSkill(target)
     ? [{ name: target, kind: team ? 'team' : 'fixed', ...team ? {} : { key: target }, text: preview.value.skills[target.slice(6)] ?? '' }]
@@ -222,14 +212,11 @@ function FullPrompt({ config, view, dirty, revision, onEdit }: {
       const { kind } = part
       const text = sectionText(preview.config, part.name) ?? ''
       const entry = part.key === undefined ? undefined : builtIn(part.key)
-      // The text a part is compared with: a team section's, or a built-in part's, override or built-in text, in the saved
-      // version or the defaults; a generated part holds data and is not compared.
       const from = (config: PromptConfig) => kind === 'team' ? partWith(part, sectionText(config, part.name) ?? '')
         : kind === 'fixed' && entry ? partText(config, entry) : undefined
       const base = from(shown === 'saved' ? view.current.config : view.defaults)
       const edited = kind === 'team' ? !isSkill(part.name) && text !== sectionText(view.defaults, part.name)
         : !!entry && !!preview.config.overrides?.[entry.key]
-      // A generated part's template the draft changed shows filled, as it is not compared.
       const template = kind === 'generated' && !!entry
         && preview.config.overrides?.[entry.key]?.text !== view.current.config.overrides?.[entry.key]?.text
       return <section key={part.name} className="dt-preview-part" data-editable={kind === 'team' || entry !== undefined || undefined}>
@@ -238,7 +225,7 @@ function FullPrompt({ config, view, dirty, revision, onEdit }: {
           {(kind === 'team' || entry) && <button type="button" className="dt-textlink"
             onClick={() => onEdit(entry ? `part/${entry.key}` : part.name)}>{t('promptEditSource')}</button>}
         </div>
-        {/* When comparing against saved, show only changes from this draft and fold the parts it leaves as they were. */}
+        {}
         {base !== undefined && base !== part.text ? <Diff lines={lineDiff(base, part.text)} />
           : shown === 'saved' && !template ? <Hint>{t(kind === 'generated' ? 'promptBuiltInFolded' : 'promptSameAsSaved')}</Hint>
           : <pre className="dt-pre">{part.text}</pre>}

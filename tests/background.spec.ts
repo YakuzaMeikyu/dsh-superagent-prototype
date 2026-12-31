@@ -1,11 +1,9 @@
-/** A worker's background work in DSH: waiting for its shell jobs and subagents, and stopping them. */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { expect, it, vi } from 'vitest'
 import { stopSubagents, untilQuiet } from '../src/executor/background.ts'
 import { jobRegistry } from './fixtures/host.ts'
 
-/** A context with DSH's job registry and subagents, and an idle worker agent with one live subagent, `child-1`. */
 function setup(waitForTreeWork: (agent: Agent) => Promise<boolean>, interrupt: (id: string, authority: unknown) => void = () => {}) {
   const jobs = jobRegistry()
   const agent = { id: 'worker-t1', status: 'idle', whenIdle: async () => {}, inbox: { nextTurn: [], nextStep: [] }, cancel: vi.fn() } as unknown as
@@ -18,7 +16,6 @@ function setup(waitForTreeWork: (agent: Agent) => Promise<boolean>, interrupt: (
 
 it('is not quiet when an end during the subagent check woke the worker, whose own idle looks again', async () => {
   const { ctx, agent, jobs } = setup(async () => {
-    // The job settles meanwhile, and its end wakes the worker.
     jobs.end(id); (agent as { status: string }).status = 'running'
     return false
   })
@@ -32,7 +29,6 @@ it('stops waiting for subagents that never settle once the host stops', async ()
   const { ctx, agent } = setup(() => { joining(); return new Promise(() => {}) })
   const stop = new AbortController()
   const quiet = untilQuiet(ctx, agent, stop.signal)
-  // The host stops while the wait for its subagents runs.
   await joined
   stop.abort()
   expect(await quiet).toBe(false)

@@ -1,4 +1,3 @@
-/** Settings view combining versioned configuration blocks, per-source forms and policy metadata, and execution environment details. */
 import { SETUP_FIELDS } from '../../deployment.ts'
 import { KV } from '../../kv.ts'
 import { policyVersion } from '../../policy.ts'
@@ -16,10 +15,6 @@ function policyOf(sources: SourceRegistry, id: string, health: HealthMap) {
   return { policy: { fields: policy.fields, explicit: policy.explicit, ...policy.rows ? { rows: policy.rows(config) } : {}, ...sync
     ? { sync } : {} } }
 }
-/**
- * Builds the settings view by block (`{ value, revision }`), per-Source configuration and restart-sensitive fields,
- * and execution environment details (`stateDir` provides the default ticket working directory root).
- */
 export function settingsView(store: Store, sources: SourceRegistry, health: HealthMap, setup: SetupState, stateDir: string) {
   const settings = store.settings()
   const block = <V>(name: 'policy' | 'eval' | 'executor' | 'alerts' | 'pricing', value: V) => ({ value, revision: store.blockRevision(name) })

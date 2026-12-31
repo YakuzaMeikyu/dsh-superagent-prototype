@@ -1,6 +1,4 @@
-/** Text sanitization and formatting helpers for plain-text previews and HTML-free Markdown in views. */
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ' }
-/** Strips HTML comments and tags, decodes basic entities, and strips again to catch entity-encoded tags. */
 const withoutHtml = (text: string) => text.replace(/<!--[\s\S]*?-->/g, '').replace(/<\/?[a-zA-Z][^>]*>/g, '')
   .replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (_match, name: string) => ENTITIES[name]!)
   .replace(/<!--[\s\S]*?-->/g, '').replace(/<\/?[a-zA-Z][^>]*>/g, '')
@@ -25,12 +23,11 @@ function jsonLines(value: unknown): string[] {
   }
   return [inline(value)]
 }
-/** Formats JSON payloads (or `label: <JSON>` notices) as key-value lines; returns non-JSON text unchanged. */
 export function readable(text: string): string {
   const match = /^(?:([^\n{[]{1,200}): )?(\{[\s\S]*\}|\[[\s\S]*\])$/.exec(text.trim())
   if (!match) return text
   try { return [...match[1] ? [match[1]] : [], ...jsonLines(JSON.parse(match[2]!))].join('\n') }
-  catch (error) { void error /* Text that only looks like JSON is shown as written. */; return text }
+  catch (error) { void error ; return text }
 }
 export function preview(text: string, length = 160): string { return plain(readable(text)).slice(0, length) }
 export const attribute = (value: unknown): string | undefined => typeof value === 'string' && value ? value : undefined

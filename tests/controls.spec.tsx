@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act, useState } from 'react'
@@ -61,7 +60,6 @@ it('keeps the focus inside the dialog when its parent re-renders, and Tab and Sh
   function Harness() {
     const [, setCount] = useState(0)
     rerender = () => setCount(count => count + 1)
-    // Pass a new inline onClose on each render (as polling parents do) to verify the effect does not reset focus.
     return <Modal open onClose={() => {}} title="Title" closeLabel="Close" footer={<button type="button">last</button>}><input aria-label="first field" /></Modal>
   }
   const container = document.createElement('div'); document.body.append(container)

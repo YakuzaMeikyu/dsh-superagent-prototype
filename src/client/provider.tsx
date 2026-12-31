@@ -1,4 +1,3 @@
-/** Shared panel React contexts, state polling, restart detection, and action runner hook. */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { caller, usePoll, type ApiMessages, type Call, type SetupView, type StateView } from './api.ts'
@@ -21,9 +20,7 @@ export interface PanelData {
   error: Error | undefined
   reload: () => Promise<void>
   setup: SetupView | undefined
-  /** Executor Sessions in an active turn, which a restart of `dsh-superagent` interrupts. */
   running: number
-  /** Incremented each time dsh-superagent recovers from a restart so dependent views refetch. */
   restarts: number
 }
 const Panel = createContext<PanelContext | undefined>(undefined)
@@ -38,7 +35,6 @@ export function usePanelData(): PanelData {
   if (!value) throw new Error('dsh-superagent page rendered outside its panel')
   return value
 }
-/** Wrap an async action with re-entrancy protection, busy state, optional reload, and error toast reporting. */
 export function useAction<A extends unknown[]>(action: (...args: A) => Promise<unknown>,
   { reload }: { reload?: () => Promise<unknown> } = {}) {
   const { notify } = usePanel()
@@ -59,7 +55,6 @@ const messages = (t: T): ApiMessages => ({
   offline: t('offline'), notRunning: t('hostNotRunning'), serverError: status => t('serverError', { status }),
     requestFailed: status => t('requestFailed', { status }),
   setup: problem => problem.values.output ? `${setupText(t, problem)}\n${problem.values.output}` : setupText(t, problem),
-  // A refusal names a prompt part by its label.
   user: ({ code, values }) => t(`userError.${code}`, values.part ? { ...values, part: valueLabel(t, 'promptPart', values.part) } : values),
 })
 function Toast({ text, onDone, holdMs = 3000 }: { text: string; onDone: () => void; holdMs?: number }) {
@@ -76,13 +71,11 @@ export function PanelProvider({ t, interval = 5000, openSession = noSession, nav
   backLabel?: string
   children: ReactNode
 }) {
-  // Read the current translator via ref so locale changes do not recreate `call` and restart polling.
   const copy = useRef(t)
   copy.current = t
   const call = useMemo(() => caller(() => messages(copy.current)), [])
   const [toast, setToast] = useState<{ text: string; id: number }>()
   const notify = useCallback((text: string) => setToast({ text, id: Date.now() }), [])
-  // Poll at 1s during a restart until the server goes down and answers again, or time out after 30s if the restart completed between polls.
   const [restarting, setRestarting] = useState<{ down: boolean }>()
   const [restarts, setRestarts] = useState(0)
   const restart = useCallback(() => setRestarting({ down: false }), [])

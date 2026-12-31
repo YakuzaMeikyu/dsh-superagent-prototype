@@ -1,4 +1,3 @@
-/** Downloads Feishu message images and commits them as model-visible attachments during assessment. */
 import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises'
 import { dirname, extname, join } from 'node:path'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -8,7 +7,6 @@ import { z } from 'zod'
 import type { Commands } from '../infra/commands.ts'
 import type { FeishuRef } from './feishu-read.ts'
 
-/** Extracts Feishu image keys from message text so keys remain paired with the originating message; arbitrary remote IDs are not accepted. */
 export function admissionImageKeys(text: string): string[] {
   return [...new Set(text.match(/\bimg_[a-zA-Z0-9_-]+\b/g) ?? [])]
 }
