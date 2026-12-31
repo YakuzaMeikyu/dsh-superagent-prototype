@@ -36,14 +36,12 @@ const drop = (id: string, channel: ChannelRef, ticketId?: string) => {
 }
 
 it('names the Thread of each dropped message: the one of the Trigger its Channel answers, or the Channel\'s own', () => {
-  // A Feishu Channel names its chat; the message it answers belongs to the Thread of the topic's root message.
   store.triggers.save({ id: feishuTriggerId('om_reply'), source: 'feishu', threads: [{ source: 'feishu', id: 'oc_1:om_root' }],
     actor: { source: 'feishu', id: 'ou_a' }, human: true, at: new Date().toISOString(), text: 'please', meta: {} })
   store.threads.save({ key: 'github:42', ref: { source: 'github', id: '42' }, createdAt: '', subscriptions: [], correlated: [], pending: [],
     meta: {} })
   drop('a', feishuChannel('oc_1', 'om_reply'))
   drop('b', githubChannel(42))
-  // A message whose Trigger and Thread the store no longer has links nowhere.
   drop('c', feishuChannel('oc_2', 'om_gone'))
   expect(Object.fromEntries(droppedReplies({ store, links }).map(item => [item.id, item.thread])))
     .toEqual({ a: 'feishu:oc_1:om_root', b: 'github:42', c: undefined })
@@ -58,7 +56,6 @@ function views() {
   return { store, sources, links }
 }
 const at = new Date().toISOString()
-/** A live ticket with no Assignment, as a follow-up's owner needs one. */
 const live = (id: string) => store.tickets.save({ id, title: id, decisionId: 'd', channels: [], undelivered: [], createdAt: at,
   updatedAt: at,
   mandate: { strength: 'explicit', policyVersion: 'v', basis: { via: 'listed' }, actor: { source: 'feishu', id: 'ou_alice' }, scope: '' },
@@ -93,7 +90,6 @@ it('classifies a Thread by what it is doing, and offers a filtered Trigger of a 
   const view = snapshot(host)
   expect(threadSummary(view, store.threads.get('feishu:oc_1:om_root')!).stage).toBe('queued')
   const rows = ['e1', 'e2', 'e3'].map(id => triggerView(view, store.triggers.get(id)!))
-  // A queued Trigger waits for Eval already, and an automated one is not offered.
   expect(rows.map(row => row.actions.requeue)).toEqual([true, false, false])
   expect(rows[0]!.actor.name).toEqual({ zh: 'Alice', en: 'Alice' })
 })
@@ -146,7 +142,6 @@ it('does not show a follow-up that reached a ticket as waiting for an Eval, thou
   const view = snapshot(host)
   expect(threadSummary(view, store.threads.get('feishu:oc_1:om_root')!)).toMatchObject({ stage: 'subscribed', pending: 0 })
   expect(triggerView(view, store.triggers.get('f1')!).disposition.queued).toBe(false)
-  // One a person sent to Eval again waits for it.
   store.threads.save({ ...store.threads.get('feishu:oc_1:om_root')!, pending: ['f1', 'f2'] })
   expect(threadSummary(snapshot(host), store.threads.get('feishu:oc_1:om_root')!)).toMatchObject({ stage: 'queued', pending: 1 })
 })
@@ -169,7 +164,6 @@ it('lists an Eval past its deadline, and as dsh-superagent\'s own errors only pa
     'sync:feishu': error('sync failed'), evals: error('unavailable'), launch: { state: 'ready' as const, detail: '' } }
   const found = problems(host, health)
   expect(found).toContainEqual({ kind: 'eval-overdue', thread: expect.objectContaining({ key: 'github:1', stage: 'evaluating' }) })
-  // Effects are dsh-superagent's own; a Source shows its parts and its Policy sync, and the Evals are listed one by one.
   expect(found.filter(item => item.kind === 'runtime-error')).toEqual([{ kind: 'runtime-error', name: 'relay', detail: 'relay failing' },
     { kind: 'runtime-error', name: 'reply', detail: 'reply failing' }])
   expect(found.filter(item => item.kind === 'source-error').map(item => item.source.health.name)).toEqual(['feishu', 'history'])
@@ -214,7 +208,6 @@ it('words each settings save by what it changed from the one before, and nothing
     { code: 'blockedCommands', from: '', to: 'rm curl' }, { code: 'sourceDisabled', source: 'feishu' }])
   expect(changes(revision)).toEqual([{ code: 'sourceRowsRemoved', source: 'feishu', part: true, field: 'allowed', items: ['Bob'] },
     { code: 'resumed' }, { code: 'sourceEnabled', source: 'feishu' }])
-  // A save whose predecessor is missing from the history has nothing to compare with.
   store.delete(KV.settings.version(revision))
   store.saveSettings({ ...store.settings(), paused: true })
   expect(changes(revision + 1)).toBeNull()
@@ -242,7 +235,6 @@ it('shows a follow-up that reached a ticket as delivered, the tickets that hande
   store.triggers.saveDisposition('f2', { fanout: ['t1'], requeued: true, handbacks: [{ ticketId: 't1', reason: 'Asks for a new feature', at }], at })
   const view = snapshot(host)
   expect(triggerView(view, store.triggers.get('f1')!).disposition).toMatchObject({ delivered: true, queued: false, handbacks: [] })
-  // A Trigger handed back goes to Eval as any message on its Thread; the Ticket that handed it back is named by its title once it has one.
   expect(triggerView(view, store.triggers.get('f2')!).disposition).toMatchObject({ delivered: false,
     handbacks: [{ ticketId: 't1', title: 't1', reason: 'Asks for a new feature' }] })
   store.threads.save({ key: 'github:7', ref: { source: 'github', id: '7' }, createdAt: at, subscriptions: ['t1'], context: ['t1'],
@@ -280,20 +272,16 @@ it('offers a person to send a follow-up to Eval while a ticket decides it, or on
   store.triggers.saveDisposition('f1', { fanout: ['t1'], at })
   const row = () => triggerView(snapshot(host), store.triggers.get('f1')!)
   expect(row()).toMatchObject({ actions: { requeue: true }, disposition: { delivered: true } })
-  // A ticket that ended after its worker had it leaves it to nobody: a person may still send it to Eval.
   store.tickets.save({ ...store.tickets.get('t1')!, ended: { at, by: 'executor', reason: 'done', outcome: 'completed' } })
   expect(row()).toMatchObject({ actions: { requeue: true }, disposition: { delivered: false } })
-  // Not once its worker acknowledged it, which took it up; a stop on it decided only the ticket's work.
   store.triggers.saveDisposition('f1', { fanout: ['t1'], acked: ['t1'], at })
   expect(row().actions.requeue).toBe(false)
   store.decisions.save({ id: 'stop', evalId: 'e', threadKey: 'feishu:oc_1:om_root', triggerIds: ['f1'], policyVersion: 'v', at, kind: 'stop',
     reason: [{ code: 'humanStop' }], strength: 'explicit', ticketId: 't1' })
   store.triggers.saveDisposition('f1', { fanout: ['t1'], decisionId: 'stop', at })
   expect(row().actions.requeue).toBe(true)
-  // So once the stop ended the ticket, which let go of the message, as the Engine records it.
   store.triggers.saveDisposition('f1', { fanout: [], decisionId: 'stop', at })
   expect(row().actions.requeue).toBe(true)
-  // Once sent, it waits for the Eval.
   store.threads.save({ ...store.threads.get('feishu:oc_1:om_root')!, pending: ['f1'] })
   store.triggers.saveDisposition('f1', { fanout: ['t1'], requeued: true, at })
   expect(row()).toMatchObject({ actions: { requeue: false }, disposition: { queued: true } })
@@ -313,7 +301,6 @@ it('reads each ticket a page\'s follow-ups reached once, and nothing for a messa
   expect(['f1', 'f2', 'f3'].map(id => triggerView(view, store.triggers.get(id)!).disposition.delivered)).toEqual([true, true, true])
   expect(tickets).toHaveBeenCalledOnce()
   tickets.mockRestore()
-  // A message the ticket handed back is decided by no ticket, which needs no read.
   store.triggers.saveDisposition('f3', { fanout: ['t1'], handbacks: [{ ticketId: 't1', reason: 'Another change', at }], at })
   const records = { tickets: { get: vi.fn() }, threads: { get: vi.fn() }, triggers: store.triggers }
   expect(followupOwners(store.triggers.get('f3')!, records)).toEqual([])
@@ -347,19 +334,15 @@ it('reports each Ticket token totals, period and route breakdown and CNY cost fr
   expect(overviewTotal.tokens).toEqual(usage.tokens)
   expect(overviewTotal.cost).toBeCloseTo(usage.cost!)
   expect(ticketList(host, 'open', 0, 20).usage).toEqual(overviewTotal)
-  // A filter with no Ticket of its own sums to nothing.
   expect(ticketList(host, 'ended', 0, 20).usage.tokens.totalTokens).toBe(0)
-  // A Ticket whose Sessions reported no usage has no usage summary.
   live('t2')
   expect(ticketDetail(host, 't2')!.usage).toBeUndefined()
-  // Legacy flat Session records are still shown, priced as off-peak until their worker re-seeds them.
   store.set(KV.usage.session('w1', 'worker-t2'), { ticketId: 't2', lastSeq: 1, routes: {
     'provider-x/model-x': { inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0 } } } as never)
   const mixed = overview(host, {}, 'v', { running: 1, queued: 0 }).usage
   expect(mixed.tokens.totalTokens).toBe(4_700_120)
   expect(mixed.cost).toBeUndefined()
   expect(mixed.unpriced).toEqual(['provider-x/model-x'])
-  // Rates under another provider or model are unpriced until configured, and the Ticket keeps its token totals.
   store.saveSettings(SettingsSchema.parse({ pricing: { currency: '¥', rates: {} } }))
   const repriced = ticketDetail(host, 't1')!.usage!
   expect(repriced.cost).toBeUndefined()

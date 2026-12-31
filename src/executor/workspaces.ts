@@ -1,4 +1,3 @@
-/** Programmatic cleanup of inactive Ticket workspaces: checkout directories and their DeepSeek Harness Workspace registrations. */
 import { execFile } from 'node:child_process'
 import type { Stats } from 'node:fs'
 import { lstat, realpath, rm } from 'node:fs/promises'
@@ -8,43 +7,28 @@ import type { WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import type { Ticket } from '../core/index.ts'
 
 const exec = promisify(execFile)
-/** Maximum runtime for one local Git inspection or removal command. */
 const GIT_TIMEOUT_MS = 60_000
-/** How long an ended Ticket keeps its workspace after its Session archive window: one day. */
 export const WORKSPACE_CLEANUP_AFTER_MS = 24 * 60 * 60 * 1000
-/** How often a process removes inactive Ticket workspaces, after its Session archive sweep: two days. */
 export const WORKSPACE_CLEANUP_SWEEP_MS = 2 * 24 * 60 * 60 * 1000
 
-/** Whether a process whose last workspace cleanup was `last` runs one at `now`. */
 export const workspaceCleanupDue = (last: number | undefined, now: number): boolean =>
   last === undefined || now - last >= WORKSPACE_CLEANUP_SWEEP_MS
 
-/** One inactive Ticket workspace selected for cleanup. */
 export interface InactiveWorkspace {
   ticketId: string
   name: string
   directory: string
 }
 
-/** Outcome of cleaning one Ticket workspace directory. */
 export type WorkspaceDirectoryCleanup = 'removed' | 'absent' | 'kept'
 
-/** What a workspace cleanup sweep changed. */
 export interface WorkspaceCleanupResult {
-  /** Ticket IDs whose workspace directory was removed. */
   removed: string[]
-  /** Ticket IDs whose workspace directory was already absent. */
   absent: string[]
-  /** Ticket IDs whose workspace directory was kept because it has pending changes, a detached HEAD, or commits not retained elsewhere. */
   kept: string[]
-  /** Workspace registration IDs deleted from the registry. */
   registrations: string[]
 }
 
-/**
- * Returns the workspaces of ended Tickets older than `afterMs` that are inactive: a person did not stop the Ticket
- * and it follows no open pull request of its own. Tickets that never prepared a workspace are omitted.
- */
 export function endedTicketWorkspaces(tickets: readonly Ticket[], now: number, afterMs = WORKSPACE_CLEANUP_AFTER_MS): InactiveWorkspace[] {
   return tickets.flatMap(ticket => {
     if (!ticket.ended || !ticket.execution) return []
@@ -56,7 +40,6 @@ export function endedTicketWorkspaces(tickets: readonly Ticket[], now: number, a
   })
 }
 
-/** Returns the absolute directory of `workspace` when it is exactly `<root>/<name>`, otherwise undefined. */
 export function workspaceDirectoryIn(root: string, workspace: Pick<InactiveWorkspace, 'name' | 'directory'>): string | undefined {
   const base = resolve(root)
   const directory = resolve(workspace.directory)
@@ -78,11 +61,6 @@ type GitInspection =
   | { kind: 'repository' }
   | { kind: 'worktree'; branch: string; commonDir: string }
 
-/**
- * Classifies a workspace directory: a plain directory, or a Git repository or worktree with no uncommitted changes
- * whose HEAD is contained in a remote-tracking branch, an imported pull-request ref, or the main branch.
- * Detached worktrees, worktrees on main/master, and Git commands that fail are kept.
- */
 async function inspectWorkspace(directory: string): Promise<GitInspection> {
   let dotGit: Stats | undefined
   try { dotGit = await lstat(join(directory, '.git')) }
@@ -107,11 +85,6 @@ async function inspectWorkspace(directory: string): Promise<GitInspection> {
   }
 }
 
-/**
- * Removes one inactive Ticket workspace directory. A Git repository is removed only when clean and retained; a worktree
- * is removed through Git and its local branch deleted, leaving the worktree metadata and branch name ready for a later
- * prepare command if the Ticket resumes. An existing directory is `removed`; an already absent one is `absent`.
- */
 export async function cleanWorkspaceDirectory(directory: string): Promise<WorkspaceDirectoryCleanup> {
   try { await lstat(directory) }
   catch (error) { return isMissing(error) ? 'absent' : 'kept' }
@@ -131,11 +104,6 @@ export async function cleanWorkspaceDirectory(directory: string): Promise<Worksp
   return 'removed'
 }
 
-/**
- * Removes the workspace directories of inactive ended Tickets and the DeepSeek Harness Workspace registrations that
- * point at them, after a Session archive sweep has run. A directory kept because of pending changes or unretained
- * commits, and registrations outside the selected Tickets, stay untouched.
- */
 export async function cleanupInactiveWorkspaces(input: {
   registry: Pick<WorkspaceRegistry, 'list' | 'delete'>
   tickets: readonly Ticket[]
@@ -164,7 +132,6 @@ export async function cleanupInactiveWorkspaces(input: {
     try {
       if (await registry.delete(workspace.id)) result.registrations.push(String(workspace.id))
     } catch {
-      // A failed registration write is retried on a later sweep, when the absent directory is selected again.
     }
   }
   return result

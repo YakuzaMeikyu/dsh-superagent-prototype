@@ -1,7 +1,3 @@
-/**
- * Typed fake management API server for panel tests. Implements every route in `src/app/api.ts` and records any
- * undeclared query parameter or body mismatch in `server.misuse`, which `usePanelServer` asserts is empty after each test.
- */
 import { afterEach, beforeEach, expect, vi } from 'vitest'
 import { z } from 'zod'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
@@ -27,7 +23,6 @@ import { testDeployment } from './deployment.ts'
 export const MEMBER = 'ou_alice'
 const ALLOWED: Record<string, { id: string; name?: string }[]> = { feishu: [{ id: MEMBER, name: 'Alice' }], github: [{ id: 'alice' }] }
 type Actor = TriggerRow['actor']
-/** Resolve an actor display label using the fixture policy's allowed list or the source kind's unnamed fallback. */
 export function actor(source: string, id: string, human = true): Actor {
   if (!id) return { source, id }
   const entry = ALLOWED[source]?.find(item => item.id.toLowerCase() === id.toLowerCase())
@@ -51,7 +46,6 @@ export const threadSummary = (fields: Partial<ThreadRow> = {}): ThreadRow => ({
   pending: 0, pollError: undefined, url: undefined, facts: { chat: { value: '团队群' } }, ...fields,
 })
 type TriggerFields = Partial<Omit<TriggerRow, 'disposition' | 'actions'>> & { disposition?: Partial<TriggerRow['disposition']> }
-/** Build a trigger row on the default thread and compute `actions.requeue` using the host's eligibility rules. */
 export function trigger(id: string, at: string, { disposition, ...fields }: TriggerFields = {}): TriggerRow {
   const row = { id, source: 'feishu', actor: actor('feishu', MEMBER), human: true, at, text: `message ${id}`, preview: `message ${id}`,
     url: undefined, threads: ['feishu:oc_1:om_root'], ...fields,
@@ -69,7 +63,6 @@ export function found(id: string, at: string, { threadTitle, filtered,
 }
 export const promptVersion = (revision: number, config: PromptsView['current']['config']): PromptsView['current'] =>
   ({ revision, previousRevision: revision ? revision - 1 : null, savedAt: '', source: 'panel', config })
-/** Build a dropped outbound reply fixture (`feishu` replies to `oc_1`/`om_root`; `github` comments on PR #42). */
 export const droppedReply = (id: string, hoursAgo: number, source: 'feishu' | 'github', reason: DroppedReply['dropped']['reason'],
   { ticket, thread }: { ticket?: DroppedReply['ticket']; thread?: false } = {}): DroppedReply => ({
   id, preview: `Reply ${id}`, kind: 'reply',
@@ -82,7 +75,6 @@ const zeroTokens = () => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0,
 const zeroUsage = (): TicketUsageView => ({ tokens: zeroTokens(), cost: 0, currency: '¥', unpriced: [],
   periods: { peak: { tokens: zeroTokens(), cost: 0 }, off_peak: { tokens: zeroTokens(), cost: 0 } }, routes: [] })
 export const problemOf = (code: SetupCode, values: Record<string, string> = {}) => new SetupError(code, values).problem
-// The kinds' configurations differ, and the fake reads them only as the records the views carry.
 const KINDS = [feishuKind, githubKind] as unknown as SourceKind[]
 export const MACHINE = { stateDir: '/srv/dsh-superagent', promptMaxChars: 100000, admissionContextMaxPages: 10,
   admissionContextTimeoutMs: 15000 }
@@ -99,15 +91,12 @@ export interface PanelServer {
   person: TicketRow[]; search: Pick<ApiResponse<'GET search'>, 'items' | 'threads'>; history: HistoryView
   overviewUsage?: TicketUsageView; ticketsUsage?: TicketUsageView
   requests: { path: string; method: string; body?: unknown }[]
-  /** Requests with undeclared query params or invalid body presence; asserted empty after each test. */
   misuse: string[]
   queued: Set<string>
   searching?: (query: string) => Promise<void>
   setup: SetupView
   health: Record<string, Health>
-  /** When true, all API requests return an empty 404 to simulate the host plugin being stopped. */
   down: boolean
-  /** Count of responses not yet consumed by the client. */
   pending: number
   form?: ConfigForm<Record<string, unknown>> | undefined
   opened: string[]
@@ -121,7 +110,6 @@ function resolved() {
   return accounts ? testDeployment({ repository: accounts.repository, github: { cli: '/bin/false', login: accounts.agent, noreply: '' },
     ...accounts.feishu ? { feishu: { cli: '/bin/false', ...accounts.feishu } } : { feishu: undefined } }) : undefined
 }
-/** Default source health: paused during setup; Feishu defaults to `socket closed` unless overridden or paused by setup. */
 function healthOf(name: string): Health {
   if (server.setup.problem) return { state: 'paused', detail: 'Waiting for setup', code: 'setupPending' }
   if (server.health[name]) return server.health[name]
@@ -165,7 +153,6 @@ function sourceStatuses(): SourceStatusRow[] {
 const stateView = (): StateView => ({
   setup: server.setup, load: { running: server.setup.problem ? 0 : 2, queued: 0, maxWorkers: server.settings.executor.maxWorkers },
   masterId: 'master', paused: server.settings.paused,
-  // The panel does not read health; the service script does.
   health: {},
 })
 const settingsView = (): ApiResponse<'GET settings'> => ({
@@ -198,7 +185,6 @@ const overviewView = (): ApiResponse<'GET overview'> => {
         .map(thread => ({ kind: 'eval-overdue' as const, thread })),
       { kind: 'eval-unavailable' as const, decisionId: 'u1', thread: threadSummary(), reason: [{ code: 'timeout' }], triggerId: 'e3' },
       ...server.settings.paused ? [{ kind: 'executor-paused' as const }] : [],
-      // As on the host, every entry in error that is not a Source's own, a Policy sync, or the individually listed unavailable Evals is a runtime-error.
       ...Object.entries(server.health).filter(([name, item]) => item.state === 'error' && !KINDS.some(kind => kind.health.includes(name))
         && !name.startsWith('sync:') && name !== 'evals')
         .map(([name, item]) => ({ kind: 'runtime-error' as const, name, detail: item.detail })),
@@ -297,7 +283,6 @@ function initial(): PanelServer {
   }
 }
 
-/** A refusal response carrying the host's HTTP status code and JSON error body. Returned by route handlers when a request is rejected. */
 class Refusal { constructor(readonly status: 400 | 404 | 409 | 500, readonly body: Record<string, unknown>) {} }
 const refuse = (status: Refusal['status'], error: string, more: Record<string, unknown> = {}) => new Refusal(status, { error, ...more })
 type Query<K extends keyof Api> = Api[K] extends { query?: infer Q } ? keyof NonNullable<Q> & string : never
@@ -322,7 +307,6 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   'GET sources': { answer: sourceStatuses },
   'GET settings': { answer: settingsView },
   'POST sources/:id/labels': { answer: () => {
-    // Label refresh failures come from the bot CLI and are returned verbatim.
     if (server.joinError) return refuse(500, server.joinError)
     const added = Object.values(server.joining ?? {}); server.joined = { ...server.joined, ...server.joining }; server.joining = undefined
     return { added }
@@ -331,7 +315,6 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   'GET threads/:key': { query: ['limit', 'before', 'around'], answer: ({ params, query }) => {
     const found = server.threadPages(params.key, query)
     if (!found) return refuse(404, 'Thread not found')
-    // A Trigger sent to Eval again is queued and cannot be requeued.
     const queued = (item: TriggerRow) => ({ ...item, disposition: { ...item.disposition, queued: true }, actions: { requeue: false } })
     return { ...found, timeline: found.timeline.map(item => server.queued.has(item.id) ? queued(item) : item) }
   } },
@@ -389,7 +372,6 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
     else if (source) {
       const { enabled, config: value } = SourceSave.parse(body.value)
       const config = source.schema.parse(value)
-      // As on the server, a changed CLI that fails its check refuses the save with the setup problem.
       if (config.cli === 'lark-broken') {
         const refused = new SetupError('feishuCliFailed', { output: 'lark-cli: app secret missing' })
         return refuse(400, refused.message, { setup: refused.problem })
@@ -411,7 +393,6 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
     const { revision } = server.prompts
     if (body.baseRevision !== revision) return refuse(409,
       `Prompt version changed to ${revision}; compare the latest version before saving`)
-    // As the host does: a template keeps its placeholders, and no overrides are stored as none.
     const { overrides = {}, ...config } = body.config as PromptsView['current']['config']
     for (const [part, override] of Object.entries(overrides)) {
       if (!builtInPart(part)) return refuse(400, 'refused', { code: 'unknownPromptPart', values: { part } })
@@ -425,7 +406,6 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   'POST prompts/preview': { body: true, answer: ({ body }) => {
     const skills = [...server.setup.accounts?.feishu ? ['feishu'] : [], 'github', ...Object.keys(body.skills)].map(name => [name,
       composeSkill(body, name)])
-    // The generated parts from their templates, without variables or rules.
     const environment = environmentSection(body, []), policy = policySection(SettingsSchema.parse({ policy: { rules: [] } }), body)
     return { parts: { orchestrator: promptParts(body, 'orchestrator', environment, policy), worker: promptParts(body, 'worker', environment) },
       skills: Object.fromEntries(skills),
@@ -453,10 +433,6 @@ async function run<K extends keyof Api>(key: K, params: Record<string, string>, 
   for (const name of route.query ?? []) { const value = query.get(name); if (value !== null) values[name] = value }
   return route.answer({ params: params as RouteParams<K>, query: values, body: body as Body<K> })
 }
-/**
- * Response wrapper that increments `server.pending` when constructed and decrements it when `.text()` is consumed.
- * Requests held back by `server.searching` are not constructed until `searching` resolves, so they do not count as pending early.
- */
 class Reply extends Response {
   constructor(value: unknown, status: number) { super(JSON.stringify(value), { status,
     headers: { 'content-type': 'application/json' } }); server.pending++ }
@@ -487,7 +463,6 @@ export function usePanelServer(cleanup: () => void) {
 }
 
 type Ops = Parameters<ConfigForm<Record<string, unknown>>['mutate']>[0]
-/** Fake DSH host configuration form that records mutations and optionally applies them to its snapshot. */
 export function fakeForm(writable = true, accept = true) {
   const listeners = new Set<() => void>()
   let snapshot: ConfigFormSnapshot<Record<string, unknown>> = { status: 'ready', value: { ...MACHINE }, base: undefined, user: undefined,

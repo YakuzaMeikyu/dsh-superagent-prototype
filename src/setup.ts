@@ -1,4 +1,3 @@
-/** Structured startup and configuration errors with the settings location where the operator can fix them. */
 import { fill } from './infra/text.ts'
 
 export type SetupPlace = 'deployment' | 'github' | 'feishu'
@@ -23,10 +22,6 @@ export const SETUP_PROBLEMS = {
 export type SetupCode = keyof typeof SETUP_PROBLEMS
 export interface SetupProblem { place: SetupPlace; code: SetupCode; values: Record<string, string>; detail: string }
 
-/**
- * Thrown by deployment and account verification checks when a required CLI, account, or repository check fails.
- * `Setup` records it for the management overview, and the HTTP layer returns `problem` so the panel can localize it.
- */
 export class SetupError extends Error {
   readonly place: SetupPlace
   constructor(readonly code: SetupCode, readonly values: Record<string, string> = {}) {

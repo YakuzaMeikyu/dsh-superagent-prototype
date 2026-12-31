@@ -6,12 +6,10 @@ const reported = (state: ReportState, overrides: Partial<Assignment> = {}) => as
 const ticket = (overrides: Partial<Ticket> = {}): Ticket => ({ id: 't', title: 'x', decisionId: 'd', mandate: { strength: 'explicit', policyVersion: 'v', basis: { via: 'listed' }, actor: { source: 'feishu', id: 'ou' }, scope: '' },
   channels: [], assignments: [assignment()], inputs: [], undelivered: [], createdAt: '', updatedAt: '', origin: { triggerId: 'x', triggerIds: ['x'] }, ...overrides })
 const attention = { id: 'q', question: '?' }
-/** A person's message that reached the Ticket after its report. */
 const answered = { inputs: [{ id: 'i', kind: 'trigger' as const, triggerId: 'e', at: 'later', human: true as const }] }
 const reportedAt = (state: ReportState) => reported(state, { report: { state, summary: '', at: 'earlier' } })
 const ended = { at: '', by: 'executor' as const, reason: 'closed', outcome: 'closed' as const }
 
-// The rows of the docs/003 table, in order; a Ticket that matches several rows takes the first.
 describe('ticketStage', () => {
   it.each([
     ['an undelivered Input', ticket({ delivery: { error: 'offline', at: '' } }), { stage: 'person', action: 'delivery' }],
@@ -45,9 +43,7 @@ describe('canRetry', () => {
     ['a ready Ticket', false, ticket({ assignments: [reported('ready')] })],
     ['a running Ticket', false, ticket()],
     ['a Ticket without an Assignment', false, ticket({ assignments: [] })],
-    // The worker has the person's message, as the Ticket's stage says, so a retry would only interrupt it.
     ['a failed Ticket a person answered since', false, ticket({ ...answered, assignments: [reportedAt('failed')] })],
-    // Unless delivering that message failed: a new Assignment starts the worker again and takes the message.
     ['a failed Ticket whose delivery of a person\'s answer failed', true,
       ticket({ ...answered, delivery: { error: 'offline', at: '' }, assignments: [reportedAt('failed')] })],
     ['a working Ticket whose Input could not be delivered', true, ticket({ delivery: { error: 'offline', at: '' } })],

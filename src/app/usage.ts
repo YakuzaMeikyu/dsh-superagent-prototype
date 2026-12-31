@@ -1,4 +1,3 @@
-/** Ticket token usage: per-Session folds of provider-reported usage, shared-Store persistence, and price computation. */
 import type { Context } from '@deepseek-ai/cordis'
 import { lastAssistantStreamChunk, type AssistantStreamRecord } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
@@ -7,29 +6,21 @@ import { KV } from '../kv.ts'
 import type { PricingConfig, TokenPrice } from '../policy.ts'
 import type { Store } from './store.ts'
 
-/** Minimal durable Session event shape the usage fold reads; keeps the fold independent of the full Session type. */
 export interface UsageEvent { readonly type: string; readonly seq?: number; readonly time?: number; readonly data?: unknown }
-/** Provider-reported token buckets, with cache input separate from uncached input. */
 export interface TokenBuckets { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }
-/** Token buckets split by DeepSeek billing period. */
 export interface PeriodBuckets { peak: TokenBuckets; off_peak: TokenBuckets }
-/** One Session's fold state: the current model route, the latest counted step bucket, and totals by route and billing period. */
 export interface UsageState {
   route?: string
   last?: { turn: number; step: number; route: string; period: PricePeriod; buckets: TokenBuckets }
   routes: Record<string, PeriodBuckets>
 }
-/** Persisted usage of one local Session of one worker process, attributed to its Ticket. */
 export interface SessionUsageRecord extends UsageState {
   version: 2
   ticketId: string
   lastSeq: number
 }
-/** Usage recorded before billing periods were tracked; priced as off-peak until its worker re-seeds the Session. */
 interface LegacyUsageRecord { version?: undefined; ticketId: string; lastSeq?: number; routes: Record<string, TokenBuckets> }
-/** Priced token totals of one billing period. */
 export interface UsagePeriodView { tokens: TokenBuckets & { totalTokens: number }; cost?: number }
-/** Aggregated token and cost view of one Ticket, split by billing period and model route. */
 export interface TicketUsageView {
   tokens: TokenBuckets & { totalTokens: number }
   cost?: number
@@ -60,9 +51,7 @@ const sameBuckets = (left: TokenBuckets, right: TokenBuckets): boolean => left.i
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 const count = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
-/** Combine a provider/model pair into the route key used by pricing and display. */
 export const routeKey = (provider: string, model: string): string => `${provider}/${model}`
-/** Extract token buckets from a provider usage record, or undefined when the required counters are missing. */
 export function bucketsOf(usage: unknown): TokenBuckets | undefined {
   const value = record(usage)
   if (!value) return undefined
@@ -70,7 +59,6 @@ export function bucketsOf(usage: unknown): TokenBuckets | undefined {
   if (inputTokens === undefined || outputTokens === undefined) return undefined
   return { inputTokens, outputTokens, cacheReadTokens: count(value.cacheReadTokens) ?? 0, cacheWriteTokens: count(value.cacheWriteTokens) ?? 0 }
 }
-/** Normalize a stored route value: period buckets in the current shape, or legacy flat buckets priced as off-peak. */
 function periodsOf(value: unknown): PeriodBuckets {
   const stored = record(value)
   if (!stored) return zeroPeriods()
@@ -79,7 +67,6 @@ function periodsOf(value: unknown): PeriodBuckets {
   }
   return { peak: zeroBuckets(), off_peak: bucketsOf(stored) ?? zeroBuckets() }
 }
-/** Usage carried by a settlement: the message's own usage, else the last usage chunk embedded in its stream. */
 function usageSample(data: Record<string, unknown>, type: string): TokenBuckets | undefined {
   const direct = bucketsOf(data.usage)
   if (direct) return direct
@@ -89,15 +76,8 @@ function usageSample(data: Record<string, unknown>, type: string): TokenBuckets 
   const chunk = lastAssistantStreamChunk(stream as AssistantStreamRecord[], 'usage')
   return chunk ? bucketsOf(chunk.usage) : undefined
 }
-/** Billing period of one Session event from its durable timestamp; events without a timestamp price as off-peak. */
 export const usagePeriodOf = (event: Pick<UsageEvent, 'time'>): PricePeriod =>
   typeof event.time === 'number' && Number.isFinite(event.time) ? pricePeriodAt(event.time) : 'off_peak'
-/**
- * Fold one durable Session event into `state`; mirrors DeepSeek Harness's token-usage projection, including retried
- * attempts replacing an earlier bucket of the same turn and step, while attributing each bucket to its requested route
- * and DeepSeek peak/off-peak billing period.
- * @returns Whether the persisted fold state changed (route under use, latest bucket, or route totals).
- */
 export function foldUsageEvent(state: UsageState, event: UsageEvent): boolean {
   const data = record(event.data)
   if (!data) return false
@@ -142,13 +122,11 @@ const effectivePrice = (price: TokenPrice, period: PricePeriod) => period === 'p
   ? { input: price.peakInput ?? price.input, output: price.peakOutput ?? price.output,
     cacheRead: price.peakCacheRead ?? price.cacheRead, cacheWrite: price.peakCacheWrite ?? price.cacheWrite }
   : { input: price.input, output: price.output, cacheRead: price.cacheRead, cacheWrite: price.cacheWrite }
-/** Compute the cost of one bucket under one route's price per million tokens for one billing period. */
 export function costOf(buckets: TokenBuckets, price: TokenPrice, period: PricePeriod = 'off_peak'): number {
   const effective = effectivePrice(price, period)
   return (buckets.inputTokens * effective.input + buckets.outputTokens * effective.output
     + buckets.cacheReadTokens * effective.cacheRead + buckets.cacheWriteTokens * effective.cacheWrite) / 1_000_000
 }
-/** Combine all token records of one Session usage contribution into a priced view split by period and route. */
 export function pricedUsage(routes: Record<string, PeriodBuckets>, pricing: PricingConfig): TicketUsageView {
   const totals = zeroBuckets()
   const totalPeriods = zeroPeriods()
@@ -181,7 +159,6 @@ export function pricedUsage(routes: Record<string, PeriodBuckets>, pricing: Pric
       off_peak: { tokens: withTotal(totalPeriods.off_peak), ...priced ? { cost: totalTokens > 0 ? offPeakCost : 0 } : {} },
     }, routes: entries }
 }
-/** Sum the persisted Session usage records by Ticket and price each Ticket with the current settings. */
 export function ticketUsage(store: Pick<Store, 'keys' | 'get'>, pricing: PricingConfig): Map<string, TicketUsageView> {
   const byTicket = new Map<string, Record<string, PeriodBuckets>>()
   for (const name of store.keys(KV.usage.session.prefix)) {
@@ -194,7 +171,6 @@ export function ticketUsage(store: Pick<Store, 'keys' | 'get'>, pricing: Pricing
   return new Map([...byTicket].map(([ticketId, routes]) => [ticketId, pricedUsage(routes, pricing)] as const)
     .filter(([, view]) => view.tokens.totalTokens > 0))
 }
-/** Sum the routes and periods of several priced Ticket views into one total, priced with the current settings. */
 export function sumUsage(views: Iterable<TicketUsageView>, pricing: PricingConfig): TicketUsageView {
   const routes: Record<string, PeriodBuckets> = {}
   for (const view of views) for (const route of view.routes) {
@@ -203,7 +179,6 @@ export function sumUsage(views: Iterable<TicketUsageView>, pricing: PricingConfi
   }
   return pricedUsage(routes, pricing)
 }
-/** Host dependencies of the worker-side usage tracker. */
 export interface UsageTrackerHost {
   readonly store: Pick<Store, 'get' | 'set' | 'tickets'>
   readonly context?: Pick<Context, 'sessionQuery'>
@@ -211,10 +186,6 @@ export interface UsageTrackerHost {
   report?(error: unknown): void
 }
 interface TrackedSession extends UsageState { ticketId: string; lastSeq: number }
-/**
- * Worker-side ticket usage tracker: restores each managed Session's usage from its durable events, follows live Session
- * events into the shared Store, and backfills local persisted Sessions that predate the tracker or its period tracking.
- */
 export class UsageTracker {
   private readonly states = new Map<string, TrackedSession>()
   private readonly scope: string
@@ -224,11 +195,6 @@ export class UsageTracker {
     this.host.store.set(this.key(sessionId), { version: 2, ticketId: state.ticketId, lastSeq: state.lastSeq, routes: state.routes,
       ...state.route ? { route: state.route } : {}, ...state.last ? { last: state.last } : {} })
   }
-  /**
-   * Rebuild one Session's usage from its durable events, replacing that Session's stored record so retried attempts and
-   * restarts never double count.
-   * @param lastSeq - Sequence number of the last event included; -1 for an empty log.
-   */
   async seed(ticketId: string, sessionId: string, events: readonly UsageEvent[], lastSeq?: number): Promise<void> {
     const state = stateFromEvents(events)
     const end = lastSeq ?? events.reduce((max, event) => typeof event.seq === 'number' ? Math.max(max, event.seq) : max, -1)
@@ -236,7 +202,6 @@ export class UsageTracker {
     this.states.set(sessionId, tracked)
     this.persist(sessionId, tracked)
   }
-  /** Fold one live Session event into its Session record; events at or before the restored sequence are ignored. */
   observe(ticketId: string, sessionId: string, event: UsageEvent): void {
     try {
       let state = this.states.get(sessionId)
@@ -252,10 +217,6 @@ export class UsageTracker {
       if (changed || typeof event.seq === 'number') this.persist(sessionId, state)
     } catch (error) { this.host.report?.(error) }
   }
-  /**
-   * Read persisted local Sessions once and record ticket usage for those without a current record, such as work from
-   * before usage tracking existed. Active Sessions later restore through `seed` when they load.
-   */
   async backfill(): Promise<void> {
     const query = this.host.context?.sessionQuery
     if (!query || typeof query.listSessions !== 'function') return

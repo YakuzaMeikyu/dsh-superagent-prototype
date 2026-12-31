@@ -1,4 +1,3 @@
-/** Settings tab shell routing between stage settings (Sources, Eval, Execution), Alerts, Prompts, and Deployment. */
 import type { StateView } from './api.ts'
 import { AlertsSettings } from './alerts.tsx'
 import { DeploymentPage, type DeploymentForm } from './deployment.tsx'

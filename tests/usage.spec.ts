@@ -63,15 +63,12 @@ it('folds usage by route and billing period, replacing a step bucket across peri
   foldUsageEvent(state, message(OFF, 2, 1, 1, { inputTokens: 100, outputTokens: 50, cacheReadTokens: 20, cacheWriteTokens: 5 }))
   expect(state.routes[FLASH]).toEqual({ off_peak: { inputTokens: 100, outputTokens: 50, cacheReadTokens: 20, cacheWriteTokens: 5 },
     peak: zero })
-  // The same turn and step settled again at a peak time replaces its earlier off-peak bucket.
   foldUsageEvent(state, message(PEAK, 3, 1, 1, { inputTokens: 110, outputTokens: 60, cacheReadTokens: 20, cacheWriteTokens: 5 }))
   expect(state.routes[FLASH]).toEqual({ off_peak: zero, peak: { inputTokens: 110, outputTokens: 60, cacheReadTokens: 20,
     cacheWriteTokens: 5 } })
-  // Same-period settlements also replace rather than add.
   foldUsageEvent(state, message(PEAK, 4, 1, 4, { inputTokens: 5, outputTokens: 5 }))
   foldUsageEvent(state, message(PEAK, 5, 1, 4, { inputTokens: 6, outputTokens: 6 }))
   expect(state.routes[FLASH]!.peak).toEqual({ inputTokens: 116, outputTokens: 66, cacheReadTokens: 20, cacheWriteTokens: 5 })
-  // A failed attempt keeps its consumed tokens once a retry starts, and the retried attempt is added.
   foldUsageEvent(state, attempt(PEAK, 6, 1, 2, { inputTokens: 10, outputTokens: 1 }))
   foldUsageEvent(state, retried(7, 1, 2))
   foldUsageEvent(state, attempt(PEAK, 8, 1, 2, { inputTokens: 20, outputTokens: 2 }))
@@ -79,17 +76,14 @@ it('folds usage by route and billing period, replacing a step bucket across peri
   foldUsageEvent(state, message(OFF, 10, 1, 2, { inputTokens: 40, outputTokens: 4 }))
   expect(state.routes[FLASH]!.peak).toEqual({ inputTokens: 146, outputTokens: 69, cacheReadTokens: 20, cacheWriteTokens: 5 })
   expect(state.routes[FLASH]!.off_peak).toEqual({ inputTokens: 40, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0 })
-  // A route change attributes later usage to the new provider/model.
   foldUsageEvent(state, header(11, 'provider-b', 'model-b'))
   foldUsageEvent(state, attempt(PEAK, 12, 1, 3, { inputTokens: 7, outputTokens: 3 }))
   foldUsageEvent(state, message(PEAK, 13, 1, 3, { inputTokens: 7, outputTokens: 3 }))
   expect(state.routes['provider-b/model-b']).toEqual({ peak: { inputTokens: 7, outputTokens: 3, cacheReadTokens: 0,
     cacheWriteTokens: 0 }, off_peak: zero })
-  // A settlement without a direct usage field reads the last usage chunk of its stream.
   foldUsageEvent(state, attempt(OFF, 14, 2, 1, { inputTokens: 3, outputTokens: 2 }))
   expect(state.routes['provider-b/model-b']!.off_peak).toEqual({ inputTokens: 3, outputTokens: 2, cacheReadTokens: 0,
     cacheWriteTokens: 0 })
-  // Usage without a route or timestamp is attributed to `unknown` off-peak; unrelated and malformed events change nothing.
   const unknown: UsageState = { routes: {} }
   foldUsageEvent(unknown, message(undefined, 1, 1, 1, { inputTokens: 1, outputTokens: 1 }))
   expect(unknown.routes.unknown).toEqual({ peak: zero, off_peak: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0,
@@ -111,7 +105,6 @@ it('prices off-peak and peak buckets per million tokens in CNY, falls back for m
   expect(costOf(buckets, price)).toBe(2 + 4 + 1 + 1)
   expect(costOf(buckets, price, 'off_peak')).toBe(8)
   expect(costOf(buckets, price, 'peak')).toBe(4 + 8 + 1 + 1)
-  // A route without peak rates falls back to its base rates during peak hours.
   const flat = { input: 2, output: 8, cacheRead: 0.5, cacheWrite: 1 }
   expect(costOf(buckets, flat, 'peak')).toBe(8)
   const priced = pricedUsage({ 'provider-a/model-a': { peak: buckets, off_peak: buckets } }, pricing)
@@ -164,7 +157,6 @@ it('sums persisted Session records per Ticket across workers and prices them wit
     peak: { inputTokens: 100, outputTokens: 100, cacheReadTokens: 500, cacheWriteTokens: 0 } } } })
   store.set(KV.usage.session('w2', 'worker-t1'), { version: 2, ticketId: 't1', lastSeq: 1, routes: { [FLASH]: {
     off_peak: { inputTokens: 500, outputTokens: 100, cacheReadTokens: 1000, cacheWriteTokens: 0 }, peak: zero } } })
-  // Legacy flat records without periods are still read and priced as off-peak until their worker re-seeds them.
   store.set(KV.usage.session('w1', 'worker-t2'), { ticketId: 't2', lastSeq: 1,
     routes: { [FLASH]: { inputTokens: 100, outputTokens: 50, cacheReadTokens: 0, cacheWriteTokens: 0 } } } as never)
   store.set(KV.usage.session('w2', 'worker-t3'), { version: 2, ticketId: 't3', lastSeq: 1,
@@ -248,7 +240,6 @@ it('backfills Sessions without a current record, upgrades legacy records, follow
   expect(usage.get('t1')?.periods.off_peak.tokens.totalTokens).toBe(12)
   expect(usage.get('t2')?.tokens.totalTokens).toBe(10)
   expect(usage.get('t3')?.tokens.totalTokens).toBe(5)
-  // A failing Session read is reported without stopping the remaining backfill.
   const failing = new UsageTracker({ store, workerId: 'w2', report: () => undefined,
     context: { sessionQuery: { listSessions: async () => [{ header: { id: 'worker-t1' } }],
       readSession: async () => { throw new Error('read failed') } } } as never })

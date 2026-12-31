@@ -1,4 +1,3 @@
-/** Outbox delivery when processing is paused or a Source kind registers late. */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { OutboundMessage } from '../src/core/index.ts'
@@ -36,7 +35,6 @@ it('keeps a message for a Source that is not installed waiting, and sends it onc
   await h.runtime.sendReplies()
   expect([h.runtime.outbox.status('waiting'), h.runtime.health.reply?.state]).toEqual(['pending', 'ready'])
   h.runtime.sources.register(probe)
-  // A message whose Source was not installed is tried again after 5 seconds.
   await at(5000)
   expect([h.runtime.outbox.status('waiting'), sent.map(message => message.id)]).toEqual(['sent', ['waiting']])
 })

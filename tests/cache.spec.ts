@@ -6,7 +6,6 @@ it('drops the least recently used texts once they exceed the limit, but never th
   cache.set('a', 'aaaa'); cache.set('b', 'bbbb')
   expect(cache.get('a')).toBe('aaaa')
   cache.set('c', 'cccc')
-  // Reading `a` made `b` the least recently used.
   expect([...cache.entries()]).toEqual([['a', 'aaaa'], ['c', 'cccc']])
   cache.set('a', 'a')
   expect([...cache.entries()]).toEqual([['c', 'cccc'], ['a', 'a']])

@@ -1,10 +1,5 @@
-/** Loads packaged built-in skill definitions and prompt templates from disk. */
 import { readFileSync } from 'node:fs'
 import { packagePath } from '../infra/paths.ts'
-/**
- * Reads a packaged text file with normalized Unix line endings.
- * @throws Naming the file when it is missing or whitespace-only, because `dsh-superagent` cannot load without it.
- */
 function packaged(...parts: string[]): { path: string; text: string } {
   const path = packagePath(...parts)
   let text: string
@@ -22,10 +17,6 @@ function load(name: string) {
   return { name: match[1]!, description: match[2]!, content: match[3]!, path }
 }
 export const bundledSkills = { feishu: load('feishu'), github: load('github') }
-/**
- * Loads a built-in prompt file (`prompts/<name>.md`). Source `.md` files are written one sentence per line for
- * readable diffs; `promptFile` joins lines within each paragraph with spaces while keeping blank-line paragraph breaks.
- */
 export function promptFile(name: string): string {
   const paragraphs = packaged('prompts', `${name}.md`).text.trim().split(/\n(?:[ \t]*\n)+/)
   return paragraphs.map(paragraph => paragraph.split('\n').map(line => line.trim()).join(' ')).join('\n')

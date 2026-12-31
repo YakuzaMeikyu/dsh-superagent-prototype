@@ -1,5 +1,3 @@
-// @vitest-environment jsdom
-// The throughput alerts settings block.
 import { expect, it } from 'vitest'
 import { zh } from '../src/client/locales.ts'
 import { usePanel, mount, find, tab, click, type, text, field } from './fixtures/panel.tsx'

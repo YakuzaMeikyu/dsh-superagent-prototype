@@ -1,4 +1,3 @@
-/** Token pricing settings: currency symbol and off-peak/peak rates per million tokens for each provider/model route. */
 import { Button, Icon, InfoTip, Input } from './controls.tsx'
 import { SaveBar } from './draft.tsx'
 import { usePanel } from './provider.tsx'

@@ -19,14 +19,11 @@ it('words a reason by its code with its values, each of a batch, and words a per
   expect(reasonLabel(t, [{ code: 'not_a_member', triggerId: '1' }, { code: 'no_mention', triggerId: '2' }]))
     .toBe(`${zh['reason.not_a_member']}；${zh['reason.no_mention']}`)
   expect(reasonLabel(t, [{ code: 'said', values: { text: 'The button is already blue' } }])).toBe('The button is already blue')
-  // A code the panel has no words for reads as the host words it.
   expect(reasonLabel(t, { code: 'some_new_filter' })).toBe('some_new_filter')
   expect(reasonLabel(t, 'The button is already blue')).toBe('The button is already blue')
 })
 
 it('names every health entry of dsh-superagent itself, which the overview shows when it fails', () => {
-  // Each entry by its writer: dsh-superagent, the model budget retries, every kind of the effect queue, Channel messages, the
-  // Executor and the unavailable Evals of the last hour.
   const entries = { runtime: 0, models: 0, reply: 0, worker: 0, assessment: 0, launch: 0, delivery: 0, relay: 0,
     notice: 0, evals: 0 } satisfies Record<EffectKind | 'runtime' | 'models' | 'reply' | 'worker' | 'evals', 0>
   expect(Object.keys(entries).filter(name => !(`health.${name}` in zh))).toEqual([])

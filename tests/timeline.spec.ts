@@ -1,4 +1,3 @@
-/** Thread timeline pagination, neighbour lookup, and timestamp normalization. */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -37,12 +36,10 @@ it('pages a thread by time and then id, so a Trigger of the same second as a pag
   const second = threadDetail(host(), 'github:7', first.earlier!, 1)!
   const third = threadDetail(host(), 'github:7', second.earlier!, 1)!
   expect([ids(first), ids(second), ids(third), third.earlier]).toEqual([['c'], ['b'], ['a'], null])
-  // Legacy timestamp-only cursors still page before that timestamp.
   expect(ids(threadDetail(host(), 'github:7', '2026-10-01T00:00:01.000Z', 5))).toEqual(['a'])
 })
 
 it('shows the page around a GitHub comment with that comment, though GitHub writes its time in whole seconds', () => {
-  // Lexicographically, `...:00Z` sorts after `...:00.001Z` unless normalized to milliseconds.
   const taking = engine()
   for (const item of [comment('old', '2026-10-01T00:00:00Z'), comment('new', '2026-10-01T00:00:00.500Z'), comment('newest', '2026-10-01T00:00:01Z')]) {
     taking.receive(item)

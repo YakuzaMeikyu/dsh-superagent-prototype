@@ -1,7 +1,3 @@
-/**
- * Structured reason codes and templates for decisions, filtered triggers, and ended assignments.
- * Policy gates and source scopes may also emit their own literal reason codes.
- */
 export const REASONS = {
   said: '{text}',
   timeout: 'Assessment timed out',
@@ -25,10 +21,8 @@ export const REASONS = {
   observed: 'Observe mode: would accept ({text})',
 } as const
 export type ReasonCode = keyof typeof REASONS
-/** Reason code and template values; `triggerId` identifies the trigger in a batch that the reason applies to. */
 export interface Reason { code: ReasonCode | (string & {}); values?: Record<string, string>; triggerId?: string }
 export const said = (text: string): Reason => ({ code: 'said', values: { text } })
-/** Formats reasons in English (prefixed by `triggerId` when present) for agent consumption. */
 export function reasonText(reasons: readonly Reason[] | Reason | undefined): string {
   return [reasons ?? []].flat().map(reason => {
     const template: string = REASONS[reason.code as ReasonCode] ?? reason.code

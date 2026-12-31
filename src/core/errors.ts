@@ -1,4 +1,3 @@
-/** User-facing error codes mapped to their category ('missing' or 'refused') and English message template. */
 export const USER_ERRORS = {
   unknownTicket: ['missing', 'Unknown ticket'],
   unknownProblem: ['missing', 'Unavailable Eval not found'],
@@ -50,10 +49,6 @@ export const USER_ERRORS = {
 } as const satisfies Record<string, readonly ['missing' | 'refused', string]>
 export type UserErrorCode = keyof typeof USER_ERRORS
 
-/**
- * Structured error thrown by Engine parts and application services when a caller request is invalid or references missing state.
- * Tool handlers and HTTP routes inspect its code and missing flag to return appropriate status responses, while the web panel localizes the code.
- */
 export class UserError extends Error {
   readonly missing: boolean
   constructor(readonly code: UserErrorCode, readonly values: Record<string, string> = {}) {

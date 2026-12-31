@@ -1,6 +1,3 @@
-/**
- * Optimistic settings draft state with sessionStorage persistence and three-way rebase against concurrent saves.
- */
 import { useEffect, useLayoutEffect, useReducer, useRef, type FormEvent } from 'react'
 import { ApiError } from './api.ts'
 import { usePanel } from './provider.tsx'
@@ -13,11 +10,6 @@ const LIST_KEYS = ['id', 'chatId']
 const named = (list: unknown[], field: string) =>
   list.every(item => isRecord(item) && typeof item[field] === 'string') && new Set(list.map(item => (item as Record<string,
     unknown>)[field])).size === list.length
-/**
- * Three-way merge between `base`, local `mine`, and remote `theirs`.
- * Merges objects by key and arrays of keyed records (`id` or `chatId`) by element: a key or element removed by one side is
- * deleted if the other side left it unchanged; a removal against a modification keeps `mine` and is recorded in `conflicts`.
- */
 export function merge3(base: unknown, mine: unknown, theirs: unknown, conflicts: string[][] = [], path: string[] = []): unknown {
   if (same(mine, base) || same(mine, theirs)) return theirs
   if (same(theirs, base)) return mine
@@ -54,9 +46,8 @@ function read<V, M>(key: string | undefined): Stored<V, M> | undefined {
   if (!key) return undefined
   try {
     const stored = JSON.parse(sessionStorage.getItem(key) ?? 'null') as Partial<Stored<V, M>> | null
-    // Drop drafts without `base` (stored by older versions) because they cannot be three-way merged.
     return stored && 'base' in stored && 'value' in stored && Number.isInteger(stored.revision) ? stored as Stored<V, M> : undefined
-  } catch (error) { void error /* An unreadable draft is dropped; the saved value stays authoritative. */; return undefined }
+  } catch (error) { void error ; return undefined }
 }
 
 export type DraftNotice = { kind: 'restored' | 'rebasing' } | { kind: 'merged'; revision: number }
@@ -73,10 +64,6 @@ export interface DraftState<V, M> {
 export type DraftAction<V, M> = { type: 'edit'; value: V; meta: M | undefined; saved: V; revision: number | undefined }
   | { type: 'discard' | 'submit' } | { type: 'saved'; revision: number; restarting: boolean } | { type: 'refused'; notice: DraftNotice }
   | { type: 'revisionArrived'; saved: V; revision: number }
-/**
- * State machine for a settings draft.
- * Holds submitted values in `awaitingRevision` until the polled revision catches up, and rebases active edits onto newer remote revisions via `merge3`.
- */
 export function draftReducer<V, M>(state: DraftState<V, M>, action: DraftAction<V, M>): DraftState<V, M> {
   const { phase, draft, seen } = state
   switch (action.type) {
@@ -93,7 +80,6 @@ export function draftReducer<V, M>(state: DraftState<V, M>, action: DraftAction<
       sent: { value: draft.value, revision: action.revision, restarting: action.restarting } } : state
     case 'refused': return { ...state, phase: phase === 'saving' ? 'editing' : phase, notice: action.notice }
     case 'revisionArrived': {
-      // Defer rebasing while a save is running; its completion will either advance to `awaitingRevision` or reload and merge.
       if (phase === 'saving') return state
       const { revision, saved } = action
       if (state.sent) return revision >= state.sent.revision ? { phase: 'clean', seen: revision } : { ...state, seen: revision }
@@ -132,7 +118,6 @@ export interface DraftOptions<V> {
   save: (value: V, revision: number, base: V) => Promise<{ revision: number; restarting?: boolean }>
   reload: () => Promise<unknown>
 }
-/** Manage a settings draft, persisting unsaved edits in `sessionStorage` and rebasing them when newer server revisions arrive. */
 export function useDraft<V, M = undefined>({ key, saved, revision, save, reload }: DraftOptions<V>) {
   const { restart } = usePanel()
   const [state, dispatch] = useReducer(draftReducer<V, M>, undefined, () => {
@@ -172,7 +157,6 @@ export function useDraft<V, M = undefined>({ key, saved, revision, save, reload 
     edit: (value: V, meta?: M) => dispatch({ type: 'edit', value, meta, saved, revision }), discard: () => dispatch({ type: 'discard' }) }
 }
 
-/** Sticky save/discard bar for a settings block; transfers focus back to its parent block when hidden so keyboard navigation does not reset. */
 export function SaveBar({ state, dirty, busy, words, status, onDiscard, onSave }: {
   state: DraftState<unknown, unknown>; dirty: boolean; busy: boolean; words?: DraftWords; status?: string | undefined
   onDiscard: () => void; onSave?: () => void

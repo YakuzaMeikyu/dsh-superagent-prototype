@@ -1,12 +1,7 @@
-/**
- * DeepSeek official peak/off-peak schedule and period classification used for Ticket billing.
- * Prices default to DeepSeek's CNY list prices per million tokens; the holiday snapshot covers 2026-2027.
- */
 export type PricePeriod = 'peak' | 'off_peak'
 
 export const DEEPSEEK_PRICING_SOURCE_URL = 'https://api-docs.deepseek.com/zh-cn/quick_start/pricing'
 export const DEEPSEEK_PRICE_VERSION = 'deepseek-2026-12'
-/** DeepSeek peak schedule: Beijing time (UTC+8), Monday-Friday excluding Chinese public holidays, 09:00-12:00 and 14:00-18:00. */
 export const DEEPSEEK_PEAK_SCHEDULE = {
   utcOffsetMinutes: 480,
   weekdays: [1, 2, 3, 4, 5],
@@ -32,10 +27,6 @@ const clockMinutes = (clock: string): number => {
 }
 const windows = DEEPSEEK_PEAK_SCHEDULE.windows.map(window => ({ start: clockMinutes(window.start), end: clockMinutes(window.end) }))
 const localDate = (day: number): string => new Date(day * DAY_MS).toISOString().slice(0, 10)
-/**
- * Whether the given epoch-millisecond instant falls in a DeepSeek peak period under the official Beijing-time
- * weekday/window/holiday rule; every other instant is off-peak.
- */
 export function isDeepSeekPeak(time: number): boolean {
   if (!Number.isFinite(time)) return false
   const local = time + DEEPSEEK_PEAK_SCHEDULE.utcOffsetMinutes * MINUTE_MS
@@ -45,5 +36,4 @@ export function isDeepSeekPeak(time: number): boolean {
   const minute = Math.floor((local - day * DAY_MS) / MINUTE_MS)
   return windows.some(window => window.start <= minute && minute < window.end)
 }
-/** Billing period of an epoch-millisecond instant: `peak` during DeepSeek peak hours, otherwise `off_peak`. */
 export const pricePeriodAt = (time: number): PricePeriod => isDeepSeekPeak(time) ? 'peak' : 'off_peak'

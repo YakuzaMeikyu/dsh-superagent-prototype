@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act, useState, type ComponentType } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -21,7 +20,6 @@ function fixture(listed: string[]) {
     effect: (effect: () => unknown) => { effect() },
     sessions: { list: { getSnapshot: () => ({ phase: 'ready', byId: Object.fromEntries(listed.map(id => [id, {}])) }) }, refresh: vi.fn(async () => {}) },
     uiWorkspace: { openSession: vi.fn() },
-    // Omit config form service so Deployment renders read-only.
     get: () => undefined,
   }
   apply(ctx as never)
@@ -94,7 +92,6 @@ it('polls one request at a time, keeps the data while new dependencies load, and
   const root = createRoot(container)
   await act(async () => { root.render(<Harness />) })
   expect(calls).toHaveLength(1)
-  // A slow response holds the next poll back instead of overlapping.
   await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
   expect(calls).toHaveLength(1)
   await act(async () => { calls[0]!.done(['a']) })
@@ -105,7 +102,6 @@ it('polls one request at a time, keeps the data while new dependencies load, and
   expect(shown).toEqual({ data: ['a'], limit: 2 })
   await act(async () => { calls[2]!.done(['a', 'b']) })
   expect(shown.data).toEqual(['a', 'b'])
-  // A late response to the superseded request must not replace the newer result.
   await act(async () => { calls[1]!.done(['stale']) })
   expect(shown.data).toEqual(['a', 'b'])
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
@@ -133,7 +129,6 @@ it('tells a dsh-superagent that does not answer from a record it does not have, 
   }
   expect(await failure(async () => { throw new TypeError('Failed to fetch') })).toEqual({ message: 'offline', status: 0, missing: false,
     unreachable: true })
-  // DSH's web server answers an empty 404 while dsh-superagent's routes are unregistered.
   expect(await failure(async () => new Response(null, { status: 404 }))).toEqual({ message: 'not running', status: 404, missing: false,
     unreachable: true })
   expect(await failure(async () => new Response(null, { status: 502 }))).toEqual({ message: 'server 502', status: 502, missing: false,

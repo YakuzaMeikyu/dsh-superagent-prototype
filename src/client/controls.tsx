@@ -1,7 +1,3 @@
-/**
- * Context-free UI primitives styled with `--dsw-alias-*` tokens.
- * Mirrors DSH ui-primitives markup and keyboard behavior without coupling to its internal package API.
- */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent,
   type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -81,7 +77,6 @@ function walk<V extends string>(event: KeyboardEvent, values: readonly V[], valu
   requestAnimationFrame(() => list.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus())
 }
 interface TabItem<V extends string> { value: V; label: string; id: string; panelId: string }
-/** Page-level tab bar that re-emits `onChange` when clicking the active tab so callers can reset to the tab root. */
 export function SegmentedTabs<V extends string>({ items, value, onChange, label, className }: {
   items: readonly TabItem<V>[]; value: V; onChange: (next: V) => void; label: string; className?: string
 }) {
@@ -93,7 +88,6 @@ export function SegmentedTabs<V extends string>({ items, value, onChange, label,
     const start = element.scrollLeft > 1, end = element.scrollLeft + element.clientWidth < element.scrollWidth - 1
     setMore(start && end ? 'both' : start ? 'start' : end ? 'end' : undefined)
   }, [])
-  // Observe both the tablist container (pane resize) and individual tabs (locale label changes).
   useEffect(() => {
     measure()
     if (!list.current || typeof ResizeObserver === 'undefined') return
@@ -170,7 +164,6 @@ export function DisclosureRow({ icon, title, open, onToggle, collapsedContent, c
 
 const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
 function trapTab(event: globalThis.KeyboardEvent, dialog: HTMLElement) {
-  // Query `*` and filter so elements stay in document order across all DOM implementations.
   const items = [...dialog.querySelectorAll<HTMLElement>('*')].filter(element => element.matches(FOCUSABLE))
   const first = items[0], last = items.at(-1), active = document.activeElement
   const target = event.shiftKey ? last : first
@@ -179,13 +172,11 @@ function trapTab(event: globalThis.KeyboardEvent, dialog: HTMLElement) {
     target?.focus()
   }
 }
-/** Accessible modal dialog with focus trapping, Escape/backdrop dismissal, and focus restoration. */
 export function Modal({ open, onClose, title, closeLabel, description, footer, className, children }: {
   open: boolean; onClose: () => void; title: string; closeLabel: string; description?: string; footer?: ReactNode; className?: string
   children?: ReactNode
 }) {
   const dialog = useRef<HTMLDivElement>(null)
-  // Keep `onClose` in a ref so parent re-renders (e.g., background polls) do not re-run the effect and reset focus.
   const close = useRef(onClose)
   close.current = onClose
   useEffect(() => {
@@ -214,7 +205,6 @@ export function Modal({ open, onClose, title, closeLabel, description, footer, c
   </div>, document.body)
 }
 
-/** Portaled tooltip trigger supporting hover, keyboard focus, and touch toggle. */
 export function InfoTip({ text, icon = 'question', warn }: { text: string; icon?: IconName; warn?: boolean }) {
   const anchor = useRef<HTMLButtonElement>(null)
   const bubble = useRef<HTMLSpanElement>(null)

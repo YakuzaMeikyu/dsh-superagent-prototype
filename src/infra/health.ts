@@ -1,17 +1,11 @@
-/** Component health registry displayed in the overview and source status panels. */
 import type { Health } from '../sources/host.ts'
 
 export interface HealthEntry {
   get(): Health | undefined
   set(health: Health): void
-  /** Unregisters the entry from the board (such as when a Source kind unregisters); subsequent `set` calls become no-ops. */
   release(): void
 }
 
-/**
- * Central registry of component health entries, enforcing single-writer ownership per entry name.
- * Claimed by Runtime, Effects, Sessions, DshExecutor, Settings, and SourceRegistry, and read by management HTTP routes.
- */
 export class HealthBoard {
   private readonly entries: Record<string, Health> = {}
   private readonly claimed = new Set<string>()

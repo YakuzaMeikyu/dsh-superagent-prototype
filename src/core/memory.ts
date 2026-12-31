@@ -1,12 +1,7 @@
-/** In-memory repository implementation for testing and ephemeral engine instances. */
 import { latestAssignment, type Decision, type Thread, type Ticket, type Trigger, type TriggerDisposition } from './model.ts'
 import type { Repositories } from './ports.ts'
 
 const clone = <T>(value: T): T => structuredClone(value)
-/**
- * In-memory implementation of the Repositories port backed by cloned Map entries so caller mutations do not affect stored state.
- * Provides snapshot-based atomic rollback and matches the ordering semantics of the SQLite store for Engine tests.
- */
 export class MemoryRepositories implements Repositories {
   private readonly triggerRows = new Map<string, Trigger>()
   private readonly dispositions = new Map<string, TriggerDisposition>()
@@ -37,7 +32,6 @@ export class MemoryRepositories implements Repositories {
   readonly tickets = {
     get: (id: string) => clone(this.ticketRows.get(id)),
     save: (ticket: Ticket) => { this.ticketRows.set(ticket.id, clone(ticket)) },
-    /** Newest first, matching the SQLite Store's order. */
     list: () => [...this.ticketRows.values()].reverse().map(clone),
     open: () => this.tickets.list().filter(ticket => !ticket.ended),
     active: () => this.tickets.list().filter(ticket => ticket.undelivered.length > 0 || ['pending', 'running'].includes(latestAssignment(ticket)?.state ?? '')),

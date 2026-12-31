@@ -32,11 +32,21 @@ Read the numbered documents in order; each builds only on the ones before it.
 
 ## Development
 
-`pnpm check` runs the typecheck, the tests and the build.
+The repository uses project-framework-kit (`pfk`), pinned as the devDependency `@yakuzaryo/project-framework-kit`. Its rules are in [AGENTS.md](AGENTS.md) and its skills in `.agents/skills/`. `pnpm check` runs the typecheck, the tests and the build; `pnpm lint` enforces the no-comment rule; `pnpm state-machine` renders state-machine acceptance evidence.
+
+CI (`.github/workflows/ci.yml`) and the Publish workflow install `@yakuzaryo/project-framework-kit@0.3.0` and run the `superagent` verification feature against DeepSeek Harness 0.3.0. The 0.3.0 line has no stable npm release yet, so CI pins `@deepseek-ai/dsh@0.3.0-rc.5`, the newest published 0.3.0 CLI (the package requires `>=0.3.0-rc.4`). The feature runs the lint, typecheck, tests and build, then `scripts/e2e-dsh.mjs`, which packs the package, installs the tarball into a fresh DSH profile, checks the composed profile and boots DSH to query the dsh-superagent management API. Locally (clean worktree, DSH 0.3.0 CLI on PATH or `DSH_BIN` pointing at one):
+
+```sh
+pnpm install --frozen-lockfile
+pnpm lint
+pnpm verify run --feature superagent
+```
+
+The manifest is written to `.task/evidence/<run-id>/manifest.json` and `.task/verify/latest.json`; a run passes only when its `verdict` is `pass`, its `git_sha` is the current commit and the worktree is clean.
 
 ## Publishing
 
-The package is published to npm as `@yakuzaryo/dsh-superagent` from the `YakuzaMeikyu/dsh-superagent-prototype` repository. The npm account needs two-factor authentication enabled. To release through the Publish workflow, either configure an npm trusted publisher for this repository and `publish.yml` (`npm trust github @yakuzaryo/dsh-superagent --file publish.yml --repo YakuzaMeikyu/dsh-superagent-prototype --allow-publish`), or save a granular access token with publish access and bypass 2FA as the repository secret `NPM_TOKEN`; then push a tag whose name is `v` followed by the `version` in `package.json`. To publish by hand, run `pnpm check && npm publish --access public --registry https://registry.npmjs.org` as a user with publish access to the package.
+The package is published to npm as `@yakuzaryo/dsh-superagent` from the `YakuzaMeikyu/dsh-superagent-prototype` repository. The npm account needs two-factor authentication enabled. To release through the Publish workflow, either configure an npm trusted publisher for this repository and `publish.yml` (`npm trust github @yakuzaryo/dsh-superagent --file publish.yml --repo YakuzaMeikyu/dsh-superagent-prototype --allow-publish`), or save a granular access token with publish access and bypass 2FA as the repository secret `NPM_TOKEN`; then push a tag whose name is `v` followed by the `version` in `package.json`. The workflow runs the lint and the `superagent` verification feature before publishing. To publish by hand, run `pnpm lint && pnpm verify run --feature superagent && npm publish --access public --registry https://registry.npmjs.org` as a user with publish access to the package.
 
 ## License
 
