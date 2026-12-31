@@ -11,6 +11,7 @@ import type { DroppedReply, HistoryView, Problem, PromptsView, SetupView, Source
 import type { TicketUsageView } from '../../src/app/usage.ts'
 import { SETUP_FIELDS } from '../../src/deployment.ts'
 import { AlertConfigSchema, EvalConfigSchema, ExecutorConfigSchema, PolicyConfigSchema, PricingConfigSchema, SettingsSchema } from '../../src/policy.ts'
+import { IntakeConfigSchema, intakeStatus, processingPaused } from '../../src/intake.ts'
 import { SetupError, type SetupCode } from '../../src/setup.ts'
 import { feishuChannel } from '../../src/sources/feishu-trigger.ts'
 import { githubChannel } from '../../src/sources/github-trigger.ts'
@@ -84,6 +85,7 @@ export interface PanelServer {
   joined?: Record<string, string>; joining?: Record<string, string>
   joinError?: string
   settings: Settings; revisions: Record<string, number>
+  now?: () => number
   prompts: PromptsView
   tickets: { open: TicketRow[]; ended: TicketRow[] }; ticketDetails: Record<string, TicketPageView>
   threads: ThreadRow[]
@@ -152,7 +154,7 @@ function sourceStatuses(): SourceStatusRow[] {
 }
 const stateView = (): StateView => ({
   setup: server.setup, load: { running: server.setup.problem ? 0 : 2, queued: 0, maxWorkers: server.settings.executor.maxWorkers },
-  masterId: 'master', paused: server.settings.paused,
+  masterId: 'master', paused: server.settings.paused, intake: intakeStatus(server.settings.intake, server.now?.()),
   health: {},
 })
 const settingsView = (): ApiResponse<'GET settings'> => ({
@@ -161,7 +163,8 @@ const settingsView = (): ApiResponse<'GET settings'> => ({
     eval: { value: server.settings.eval, revision: server.revisions.eval ?? 0 },
     executor: { value: server.settings.executor, revision: server.revisions.executor ?? 0 },
     pricing: { value: server.settings.pricing, revision: server.revisions.pricing ?? 0 },
-    alerts: { value: server.settings.alerts, revision: server.revisions.alerts ?? 0 } },
+    alerts: { value: server.settings.alerts, revision: server.revisions.alerts ?? 0 },
+    intake: { value: server.settings.intake, revision: server.revisions.intake ?? 0 } },
   channels: KINDS.flatMap(kind => kind.channel
     ? [{ id: kind.kind, title: kind.title, fields: kind.channel.notice ? kind.channel.notice.fields : null }] : []),
   sources: sourceSettings(),
@@ -332,7 +335,8 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
     const items = server.tickets[query.state === 'ended' ? 'ended' : 'open']
     return { ...page(items), usage: server.ticketsUsage ?? zeroUsage() }
   } },
-  'GET tickets/:id': { answer: ({ params }) => server.ticketDetails[params.id] ?? refuse(404, 'Ticket not found') },
+  'GET tickets/:id': { answer: ({ params }) => { const detail = server.ticketDetails[params.id]
+    return detail ? { ...detail, paused: processingPaused(server.settings, server.now?.()) } : refuse(404, 'Ticket not found') } },
   'POST tickets/:id/retry': { answer: ({ params }) => {
     const ticket = ticketOf(params.id)
     if (!ticket) return refuse(404, 'Ticket not found')
@@ -351,7 +355,7 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   } },
   'PUT settings/:block': { body: true, answer: ({ params: { block }, body }) => {
     const source = block.startsWith('source:') ? KINDS.find(kind => `source:${kind.kind}` === block) : undefined
-    if (!['policy', 'eval', 'executor', 'alerts', 'pricing'].includes(block) && !source) return block.startsWith('source:') ? refuse(404, 'Source not found')
+    if (!['policy', 'eval', 'executor', 'alerts', 'pricing', 'intake'].includes(block) && !source) return block.startsWith('source:') ? refuse(404, 'Source not found')
       : refuse(400, 'Invalid settings: block')
     if (body.revision !== (server.revisions[block] ?? 0)) return refuse(409, 'Settings changed. Reload before saving.')
     let restarting = false
@@ -359,6 +363,7 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
     else if (block === 'executor') server.settings = { ...server.settings, executor: ExecutorConfigSchema.parse(body.value) }
     else if (block === 'eval') server.settings = { ...server.settings, eval: EvalConfigSchema.parse(body.value) }
     else if (block === 'pricing') server.settings = { ...server.settings, pricing: PricingConfigSchema.parse(body.value) }
+    else if (block === 'intake') server.settings = { ...server.settings, intake: IntakeConfigSchema.parse(body.value) }
     else if (block === 'alerts') {
       const alerts = AlertConfigSchema.parse(body.value)
       if (alerts.channel) {

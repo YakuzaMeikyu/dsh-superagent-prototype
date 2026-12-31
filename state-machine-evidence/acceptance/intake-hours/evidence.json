@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "generator": {
+    "name": "state-machine-evidence",
+    "version": "0.3.0",
+    "png_scale": 2
+  },
+  "acceptance": {
+    "kind": "feature",
+    "id": "intake-hours",
+    "title": "intake 接单时段：always、每周计划窗口与手动暂停"
+  },
+  "source": {
+    "file": "acceptance.yaml",
+    "bytes": 7944,
+    "sha256": "5e73118b498ec73ec3df88bd5279f6b013f5956a07b24453000741fecf882b61"
+  },
+  "machines": [
+    {
+      "id": "intake-processing",
+      "title": "intake 处理开关：always、窗口与手动暂停",
+      "initial": "always-open",
+      "direction": "LR",
+      "terminal_states": [],
+      "state_count": 4,
+      "transition_count": 23,
+      "svg": {
+        "file": "intake-processing.svg",
+        "bytes": 33766,
+        "sha256": "12e9d6567a8895bbb714dc0fa2e5fb7cbb676b79dbf1da890120bf9875fe9092",
+        "width": 2106,
+        "height": 1976
+      },
+      "png": {
+        "file": "intake-processing.png",
+        "bytes": 1218211,
+        "sha256": "8d85df7112bc9cadb570e1b79e3a52987284765a34d65020ccaca0960ed5e775",
+        "width": 4212,
+        "height": 3952
+      },
+      "audience": "提交者 / 验收者",
+      "summary": "processingPaused = settings.paused || !intakeOpenAt(intake, now)；保存 intake、窗口边界与手动暂停/恢复如何改变处理状态。"
+    }
+  ]
+}

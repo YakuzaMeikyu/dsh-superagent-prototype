@@ -229,13 +229,15 @@ A reply to a review comment that no longer exists goes to the pull request's con
 A dropped message keeps its record, with when and why it was dropped and the Ticket it was for, so it is never queued again; a dropped acknowledgement reads as dropped, not sent.
 ### Pause processing
 
-Stops dispatch, new Evals, Eval timeouts, Input delivery and replies; a launch already under way waits until processing resumes.
+Processing pauses while a person pauses it, or outside the intake windows when the `intake` settings use scheduled mode. Both hold the same work: no new Evals start, running Evals do not expire, no Assignments launch, Input delivery and replies wait, and a launch already under way waits until processing resumes.
 
 Sources keep recording Triggers, and a running Executor turn is not interrupted.
 
 A person's message to an ended Ticket waits: the first pass after the pause resumes the Ticket, if its Mandate holds under the Policy then.
 
 An Eval in progress does not expire during a pause; its deadline moves later by the pause's length.
+
+The intake schedule is configured in the Execution settings as always open or as scheduled weekly windows, each with weekdays, a start and an end clock time, and an IANA timezone; a window whose end is earlier than its start crosses midnight. Entering a window or switching to always lets the next pass start the backlog. A person's pause stays in effect during open windows until a person resumes it.
 ### Invalid configuration
 
 A stored Source configuration that its kind rejects disables that Source instance.

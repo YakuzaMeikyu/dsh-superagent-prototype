@@ -1,6 +1,7 @@
 import { act } from 'react'
 import { expect, it } from 'vitest'
 import { en, zh } from '../src/client/locales.ts'
+import { intakeTime } from '../src/client/intake.tsx'
 import { usePanel, mount, remount, all, find, tab, click, type, text, field, at } from './fixtures/panel.tsx'
 import { MEMBER, server, ticketSummary, threadSummary } from './fixtures/panel-server.ts'
 
@@ -35,6 +36,60 @@ it('lists Tickets under Execution by who they wait on, with the Executor state a
   await click(tab(zh['tab.settings']))
   await click(zh.save)
   expect(server.settings).toMatchObject({ paused: true, executor: { maxWorkers: 4 } })
+})
+
+it('shows scheduled intake status and the next boundary, and opens intake settings from the status page', async () => {
+  server.settings = { ...server.settings, intake: { mode: 'scheduled', timezone: 'Asia/Shanghai',
+    windows: [{ days: [1], start: '09:00', end: '18:00' }] } }
+  server.now = () => Date.parse('2027-01-04T00:00:00Z')
+  await mount()
+  await click(zh['tab.execution'])
+  expect(text()).toContain(zh.intakeClosed)
+  const opens = '2027-01-04T01:00:00.000Z'
+  expect(text()).toContain(zh.intakeNextOpen.replace('{time}', intakeTime(opens, 'Asia/Shanghai', 'zh'))
+    .replace('{timezone}', 'Asia/Shanghai'))
+  await click(zh.intakeConfigure)
+  expect(tab(zh['tab.settings']).getAttribute('aria-selected')).toBe('true')
+  expect(text()).toContain(zh.intakeTitle)
+})
+
+it('shows an open scheduled window with when it closes', async () => {
+  server.settings = { ...server.settings, intake: { mode: 'scheduled', timezone: 'Asia/Shanghai',
+    windows: [{ days: [1], start: '09:00', end: '18:00' }] } }
+  server.now = () => Date.parse('2027-01-04T01:00:00Z')
+  await mount()
+  await click(zh['tab.execution'])
+  expect(text()).toContain(zh.intakeOpen)
+  expect(text()).not.toContain(zh.intakeClosed)
+  const closes = '2027-01-04T10:00:00.000Z'
+  expect(text()).toContain(zh.intakeNextClose.replace('{time}', intakeTime(closes, 'Asia/Shanghai', 'zh'))
+    .replace('{timezone}', 'Asia/Shanghai'))
+})
+
+it('configures scheduled intake hours with the switch, timezone and weekly windows', async () => {
+  await mount()
+  await click(zh['tab.execution'])
+  await click(find(zh['tab.settings'], '.dt-status-head button'))
+  expect(text()).toContain(zh.intakeTitle)
+  expect(text()).toContain(zh.intakeAlwaysHint)
+  await click(find(zh.intakeScheduled))
+  expect(text()).toContain(zh.intakeScheduledOnHint)
+  await type(field<HTMLSelectElement>(zh.intakeTimezone), 'UTC')
+  await click(all('.dt-intake-window .dt-pill')[0]!)
+  const [start, end] = all('.dt-intake-window input[type="time"]') as HTMLInputElement[]
+  await type(start!, '08:30')
+  await type(end!, '17:45')
+  await click(zh.intakeAddWindow)
+  expect(all('.dt-intake-window')).toHaveLength(2)
+  await click(find(zh.intakeRemoveWindow.replace('{index}', '2')))
+  expect(all('.dt-intake-window')).toHaveLength(1)
+  await click(zh.save)
+  const saved = { mode: 'scheduled', timezone: 'UTC', windows: [{ days: [2, 3, 4, 5, 6, 7], start: '08:30', end: '17:45' }] }
+  expect(server.requests.find(request => request.path === 'settings/intake')?.body).toMatchObject({ value: saved })
+  expect(server.settings.intake).toEqual(saved)
+  await click(find(zh.intakeScheduled))
+  await click(zh.save)
+  expect(server.settings.intake).toEqual({ ...saved, mode: 'always' })
 })
 
 it('stops an open Ticket from its page after confirmation', async () => {

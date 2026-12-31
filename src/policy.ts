@@ -5,6 +5,7 @@ import { key, type AssessmentOutcome, type Mandate, type Policy, type PolicyEffe
   type Trigger, type ActorRef, type GateResult } from './core/index.ts'
 import { sameName } from './infra/text.ts'
 import { WORKER_COMMANDS } from './infra/environment.ts'
+import { IntakeConfigSchema, processingPaused } from './intake.ts'
 
 export const RuleIdSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/)
 export const RuleMatchSchema = z.object({ rule_id: RuleIdSchema, reason: z.string().trim().min(1).max(500) }).strict()
@@ -118,6 +119,7 @@ export const PricingConfigSchema = z.object({
 export type PricingConfig = z.infer<typeof PricingConfigSchema>
 export const SettingsSchema = z.object({
   paused: z.boolean().default(false),
+  intake: IntakeConfigSchema.default(() => IntakeConfigSchema.parse({})),
   sources: z.record(z.string().regex(/^[a-z][a-z0-9-]*$/), SourceInstanceSchema).default({}),
   policy: PolicyConfigSchema.default(() => PolicyConfigSchema.parse({})),
   eval: EvalConfigSchema.default(() => EvalConfigSchema.parse({})),
@@ -126,7 +128,7 @@ export const SettingsSchema = z.object({
   pricing: PricingConfigSchema.default(() => PricingConfigSchema.parse({})),
 }).strict()
 export type Settings = z.infer<typeof SettingsSchema>
-export type SettingsBlock = 'policy' | 'eval' | 'executor' | 'alerts' | 'pricing' | `source:${string}`
+export type SettingsBlock = 'policy' | 'eval' | 'executor' | 'alerts' | 'pricing' | 'intake' | `source:${string}`
 export type SettingsSave = SettingsBlock | 'pause'
 export type SettingsOrigin = 'panel' | 'tool' | 'sync'
 
@@ -177,7 +179,7 @@ export function policyEffects(tickets: readonly Ticket[], old: Settings, now: Se
   }
   return effects
 }
-export function settingsPolicy(settings: Settings, sources: SourceScope): Policy {
+export function settingsPolicy(settings: Settings, sources: SourceScope, now: number = Date.now()): Policy {
   const version = policyVersion(settings)
   const mode = settings.eval.mode
   const machineGate = (trigger: Trigger): GateResult => {
@@ -199,7 +201,7 @@ export function settingsPolicy(settings: Settings, sources: SourceScope): Policy
     return { admissible: true, strength: 'inferred', basis: { ...recorded, via: 'admission', cell, observation: { mode } } }
   }
   return {
-    version, paused: settings.paused, evalTimeoutMs: settings.eval.timeoutSeconds * 1000,
+    version, paused: processingPaused(settings, now), evalTimeoutMs: settings.eval.timeoutSeconds * 1000,
     gate(trigger: Trigger, thread, tickets) {
       if (!trigger.human) return machineGate(trigger)
       const allowed = allowedSender(settings, trigger.actor)

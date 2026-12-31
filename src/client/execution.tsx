@@ -2,13 +2,15 @@ import { useRef, useState } from 'react'
 import { TICKET_FILTERS, type TicketFilter } from '../app/api.ts'
 import { LIMITS } from '../limits.ts'
 import { usePoll, type SettingsView, type SourceView, type StateView } from './api.ts'
-import { DisclosureRow, Icon, InfoTip, Input, Pill } from './controls.tsx'
+import { Button, DisclosureRow, Icon, InfoTip, Input, Pill } from './controls.tsx'
 import { SaveBar } from './draft.tsx'
 import { usePanel } from './provider.tsx'
+import { settingsRoute } from './route.ts'
 import { TicketLine } from './rows.tsx'
 import { ConfigHistory, Field, Fields, ModelField, numberOf, useBlockDraft, useSettings } from './settings-kit.tsx'
 import { localized } from './text.ts'
 import { UsageTotals } from './usage.tsx'
+import { IntakeSettings, intakeTime } from './intake.tsx'
 import { ConfirmButton, Hint, LabelValue, LoadMore, LoadState, Section, StatusHead } from './widgets.tsx'
 
 export function ExecutionStatus({ filter: current, state, reload }: {
@@ -17,11 +19,16 @@ export function ExecutionStatus({ filter: current, state, reload }: {
   const { t, call, navigate } = usePanel()
   const [limit, setLimit] = useState(20)
   const { data, error, reload: reloadTickets } = usePoll(() => call('GET tickets', { query: { state: current, limit } }), [current, limit])
-  const { paused, load: { maxWorkers } } = state
+  const { paused, intake, load: { maxWorkers } } = state
+  const scheduled = intake.mode === 'scheduled'
   const pause = async () => { await call('POST executor/pause', { body: { paused: !paused } }); await reload() }
   const status = state.setup.problem ? { tone: 'warning', label: t('executorWaitingSetup') } : paused ? { tone: 'warning',
     label: t('processingPaused') }
-    : { tone: 'ongoing', label: t('executorRunning') }
+    : scheduled && !intake.open ? { tone: 'warning', label: t('intakeClosed') }
+      : scheduled ? { tone: 'ongoing', label: t('intakeOpen') }
+        : { tone: 'ongoing', label: t('executorRunning') }
+  const next = intake.next ? t(intake.next.open ? 'intakeNextOpen' : 'intakeNextClose',
+    { time: intakeTime(intake.next.at, intake.timezone, t('lang')), timezone: intake.timezone }) : undefined
   const action = paused ? 'resumeProcessing' : 'pauseProcessing'
   return <>
     <StatusHead hint={t('executionStatusIntro')} settings="execution" />
@@ -35,6 +42,11 @@ export function ExecutionStatus({ filter: current, state, reload }: {
         ? 'resumeProcessingConfirm' : 'pauseProcessingConfirm')}
         onConfirm={pause} />
     </div>
+    {!state.setup.problem && <div className="dt-row-meta dt-intake-line">
+      {next && <span className="dt-hint">{next}</span>}
+      <Button variant="outline" size="sm" icon={<Icon name="clock" size={14} />}
+        onClick={() => navigate(settingsRoute('execution'))}>{t('intakeConfigure')}</Button>
+    </div>}
     <div className="dt-filters">
       {TICKET_FILTERS.map(value => <Pill key={value} active={current === value}
         onClick={() => { setLimit(20); navigate({ page: 'execution', query: value === 'open' ? {} : { filter: value } },
@@ -73,6 +85,12 @@ function EnvironmentVariables({ groups, sources,
   </DisclosureRow>
 }
 export function ExecutionSettings() {
+  return <>
+    <IntakeSettings />
+    <ExecutionEnvironmentSettings />
+  </>
+}
+function ExecutionEnvironmentSettings() {
   const { t } = usePanel()
   const { blocks, environment, sources } = useSettings().settings
   const executor = blocks.executor.value

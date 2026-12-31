@@ -215,7 +215,7 @@ describe('revalidate and version', () => {
   })
   it('changes the Policy version for rules, accept mode and the Sources\' parts, not for pause, concurrency, models or Source configuration', () => {
     const version = setup().version
-    expect(setup({ ...base, paused: true, executor: { ...base.executor, maxWorkers: 9 }, eval: { ...base.eval, timeoutSeconds: 300 }, alerts: { ...base.alerts, enabled: true, minTokensPerSecond: 10 }, sources: { ...base.sources, github: { enabled: true, config: { pollSeconds: 600 } } } }).version).toBe(version)
+    expect(setup({ ...base, paused: true, intake: { mode: 'scheduled', timezone: 'UTC', windows: [{ days: [1], start: '09:00', end: '18:00' }] }, executor: { ...base.executor, maxWorkers: 9 }, eval: { ...base.eval, timeoutSeconds: 300 }, alerts: { ...base.alerts, enabled: true, minTokensPerSecond: 10 }, sources: { ...base.sources, github: { enabled: true, config: { pollSeconds: 600 } } } }).version).toBe(version)
     expect(setup({ ...base, sources: { feishu: feishuSource({ chats: [], directMessages: false }) } }).version).toBe(version)
     expect(setup({ ...base, eval: { ...base.eval, mode: 'off' } }).version).not.toBe(version)
     expect(setup({ ...base, policy: { ...base.policy, sources: { ...base.policy.sources, github: { allowed: [], admission: {} } } } }).version).not.toBe(version)
@@ -249,6 +249,7 @@ describe('settings migration', () => {
       executor: { model: null, maxWorkers: 5, directory: '', prepare: '', blockedCommands: [] },
       alerts: { enabled: false, minTokensPerSecond: 50, minDecodeMs: 1000, consecutiveSteps: 1, cooldownMinutes: 10, channel: null },
       pricing: SettingsSchema.parse({}).pricing,
+      intake: SettingsSchema.parse({}).intake,
     })
     expect(migrateSettings(migrated)).toEqual(migrated)
   })
@@ -489,4 +490,15 @@ it('defaults token pricing to DeepSeek CNY peak/off-peak rates and rejects inval
   expect(() => SettingsSchema.parse({ pricing: { rates: { 'provider-a/model-a': { input: 1, output: 2, peakOutput: Number.NaN } } } })).toThrow()
   expect(() => SettingsSchema.parse({ pricing: { rates: { 'no-slash': { input: 1, output: 2 } } } })).toThrow()
   expect(() => SettingsSchema.parse({ pricing: { currency: 'x'.repeat(17) } })).toThrow()
+})
+
+describe('intake schedule', () => {
+  it('pauses the policy while the schedule is closed, and stays paused regardless of schedule when a person paused it', () => {
+    const scheduled = SettingsSchema.parse({ ...base, intake: { mode: 'scheduled', timezone: 'UTC',
+      windows: [{ days: [1], start: '09:00', end: '18:00' }] } })
+    expect(settingsPolicy(scheduled, sources, Date.parse('2026-01-05T09:00:00Z')).paused).toBe(false)
+    expect(settingsPolicy(scheduled, sources, Date.parse('2026-01-05T08:59:00Z')).paused).toBe(true)
+    expect(settingsPolicy({ ...scheduled, paused: true }, sources, Date.parse('2026-01-05T09:00:00Z')).paused).toBe(true)
+    expect(settingsPolicy(base, sources, Date.parse('2026-01-05T08:59:00Z')).paused).toBe(false)
+  })
 })
