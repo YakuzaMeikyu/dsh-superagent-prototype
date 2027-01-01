@@ -1,0 +1,187 @@
+{
+  "schema_version": 1,
+  "generator": {
+    "name": "state-machine-evidence",
+    "version": "0.3.0",
+    "png_scale": 2
+  },
+  "acceptance": {
+    "kind": "feature",
+    "id": "multi-repo",
+    "title": "dsh-superagent 单实例多 GitHub 仓库：仓库解析、按仓库路由、轮询隔离与 schema 11→12 迁移",
+    "ref": "feat 09bd3b3（基线 5e1618a）"
+  },
+  "source": {
+    "file": "acceptance.yaml",
+    "bytes": 54416,
+    "sha256": "06e656ceec39d8015c0e0f07a381a04c75b8a7e8a3de8d22e92bf2d72481251e"
+  },
+  "machines": [
+    {
+      "id": "repository-setup",
+      "title": "GitHub Source 仓库配置解析：零仓库拒绝、多仓库逐个探测与规范化去重",
+      "initial": "config-read",
+      "direction": "LR",
+      "terminal_states": [
+        "no-repository",
+        "cli-unset",
+        "cli-missing",
+        "signed-out",
+        "no-account",
+        "repo-unreadable",
+        "repo-unreported",
+        "repo-read-only"
+      ],
+      "state_count": 12,
+      "transition_count": 16,
+      "svg": {
+        "file": "repository-setup.svg",
+        "bytes": 36508,
+        "sha256": "d045a4c170d1a4ec30fb6d734e58b9773099d92f39c4eccc3f53212c69e5a7fa",
+        "width": 2100,
+        "height": 1885
+      },
+      "png": {
+        "file": "repository-setup.png",
+        "bytes": 1234597,
+        "sha256": "06e0600c9afb9b5aaf157e636ef5d348bf0c927f4513b0314e6fd5df25aac3e7",
+        "width": 4200,
+        "height": 3770
+      },
+      "audience": "提交者 / 验收者",
+      "summary": "resolveDeployment 从 settings.sources.github.config.repositories（每项 {id: owner/name}）解析部署：空列表直接失败，多仓库按配置顺序逐个用 gh 探测 push 权限，最终 repositories 按 sameName 去重并保留 GitHub 返回的 full_name。"
+    },
+    {
+      "id": "trigger-routing",
+      "title": "按仓库的触发器身份、路由与未配置仓库拒绝",
+      "initial": "observed-input",
+      "direction": "LR",
+      "terminal_states": [],
+      "state_count": 8,
+      "transition_count": 17,
+      "svg": {
+        "file": "trigger-routing.svg",
+        "bytes": 38381,
+        "sha256": "fc6ae4a2ce47d7942a5051e29822cf62a46ae778b233a255e9ce3b32cbf6157b",
+        "width": 3184,
+        "height": 2062
+      },
+      "png": {
+        "file": "trigger-routing.png",
+        "bytes": 1434782,
+        "sha256": "9bcc2745841160d0b08208333675a6e62a476dc00c02458df625bb7a46594cfa",
+        "width": 6368,
+        "height": 4124
+      },
+      "audience": "提交者 / 验收者",
+      "summary": "GitHub 事件生成的 Trigger 在 id、threads、channel.address 与 meta.repository 中携带仓库；路由与环境变量用 triggerRepository 匹配 deployment.repositories，未匹配则读取用 commands.forRepository 拒绝，发送与提醒用 channel.allowed 与 notice.check 拒绝；查询与默认读取有各自的回退。"
+    },
+    {
+      "id": "thread-keys",
+      "title": "GitHub Thread key 形态与旧版单仓库简写的解析和迁移",
+      "initial": "key-observed",
+      "direction": "LR",
+      "terminal_states": [],
+      "state_count": 7,
+      "transition_count": 13,
+      "svg": {
+        "file": "thread-keys.svg",
+        "bytes": 30244,
+        "sha256": "a86668521f00a02c794a040fb4e4fbe2d1ee5d8780ff0fff81cda8c3c8df4558",
+        "width": 2118,
+        "height": 1996
+      },
+      "png": {
+        "file": "thread-keys.png",
+        "bytes": 1130251,
+        "sha256": "27dbafb80346c780b3f342a4c20d7249c6adbca1c663831a6058d277499d89d8",
+        "width": 4236,
+        "height": 3992
+      },
+      "audience": "提交者 / 验收者",
+      "summary": "parseGithubThreadKey 去掉 github: 前缀后解析 <owner>/<repo>:<number> 或 <owner>/<repo>:ci:<branch>；旧版 github:<number>、github:ci:<branch> 运行时解析为 undefined，由 schema 12 迁移按当前配置的仓库补全。"
+    },
+    {
+      "id": "poll-round",
+      "title": "GitHub 轮询轮次：按仓库的通知游标、读取重试、流/CI/PR 缓存与失败上报",
+      "initial": "round-start",
+      "direction": "LR",
+      "terminal_states": [
+        "aborted"
+      ],
+      "state_count": 16,
+      "transition_count": 36,
+      "svg": {
+        "file": "poll-round.svg",
+        "bytes": 62751,
+        "sha256": "bb94b394db15690822a174623029b09f3008444e6a8fde6f1e42023a5d1bcfab",
+        "width": 4738,
+        "height": 2798
+      },
+      "png": {
+        "file": "poll-round.png",
+        "bytes": 3093552,
+        "sha256": "c8c4490488a63734091b9c3db462e8a7bdcc10a2dd9de613e3a14ce96b23b273",
+        "width": 9476,
+        "height": 5596
+      },
+      "audience": "提交者 / 验收者",
+      "summary": "pollRound 遍历 deployment.repositories：每个仓库的 since、retry、cursor、poll、stream、branchCi、ci 都带仓库键；单条读取失败进入 24 小时重试窗口，410 删除或超时放弃；轮次结束按失败与否上报 ready 或抛错。"
+    },
+    {
+      "id": "migration-12",
+      "title": "schema 11→12 迁移：旧单仓库 GitHub 记录改写为按仓库身份与游标",
+      "initial": "schema-11",
+      "direction": "LR",
+      "terminal_states": [],
+      "state_count": 7,
+      "transition_count": 15,
+      "svg": {
+        "file": "migration-12.svg",
+        "bytes": 29885,
+        "sha256": "c05f44a148375396ca61168e3af0ef2c7d7d305e1fc008796e41ca4eab56a455",
+        "width": 2654,
+        "height": 1559
+      },
+      "png": {
+        "file": "migration-12.png",
+        "bytes": 1082189,
+        "sha256": "75e5153ffea70278fa1d4ec3bbc08e6495fa4a3f8c4bb5b61609f8d4bdc9f246",
+        "width": 5308,
+        "height": 3118
+      },
+      "audience": "提交者 / 验收者",
+      "summary": "Store 打开时 version<12 执行 migrateTo12：先从 settings（含历史 settings-version）推导旧仓库，再把 Thread/Trigger/Decision/Ticket/Outbox 的 GitHub 身份改写为 github:<repo>:...，把 KV 游标/重试/流/CI 键重命名为 <repo> 后缀；事务失败整体回滚。"
+    },
+    {
+      "id": "pull-claim",
+      "title": "PR 认领与结束按仓库隔离：报告时查找 PR、错配拒绝与合并/关闭结束工单",
+      "initial": "pr-reported",
+      "direction": "LR",
+      "terminal_states": [
+        "ticket-ended",
+        "read-failed",
+        "refused",
+        "not-found"
+      ],
+      "state_count": 12,
+      "transition_count": 16,
+      "svg": {
+        "file": "pull-claim.svg",
+        "bytes": 33829,
+        "sha256": "9055d6c685561fb735d054211bdae84d587d9e48b6f4a01fddd5a04f889619da",
+        "width": 3138,
+        "height": 1244
+      },
+      "png": {
+        "file": "pull-claim.png",
+        "bytes": 1134588,
+        "sha256": "4b83e878c9b6fbb387c75b8562535b0a6d8ec4c6f8e9853205b9feb8e65f18b2",
+        "width": 6276,
+        "height": 2488
+      },
+      "audience": "提交者 / 验收者",
+      "summary": "Executor 的 orchestrator_report 带 pr_number 时，reportedPull 在来源仓库或（follows + 全部监听仓库）中查找 PR，跳过 404/410，优先选通过 pullRefusal 的；claimPull 绑定 thread github:<repo>:<n> 并记录 own；observePull 在 closed/merged 时结束工单。"
+    }
+  ]
+}

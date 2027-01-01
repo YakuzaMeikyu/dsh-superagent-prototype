@@ -1,0 +1,910 @@
+schema_version: 1
+acceptance:
+  kind: feature
+  id: multi-repo
+  title: "dsh-superagent 单实例多 GitHub 仓库：仓库解析、按仓库路由、轮询隔离与 schema 11→12 迁移"
+  ref: "feat 09bd3b3（基线 5e1618a）"
+machines:
+  - id: repository-setup
+    title: "GitHub Source 仓库配置解析：零仓库拒绝、多仓库逐个探测与规范化去重"
+    audience: "提交者 / 验收者"
+    summary: "resolveDeployment 从 settings.sources.github.config.repositories（每项 {id: owner/name}）解析部署：空列表直接失败，多仓库按配置顺序逐个用 gh 探测 push 权限，最终 repositories 按 sameName 去重并保留 GitHub 返回的 full_name。"
+    direction: LR
+    initial: config-read
+    states:
+      - id: config-read
+        label: "读取仓库配置"
+        note: "GithubAccountsSchema.parse：repositories 默认 []，每项 id trim 后必须匹配 owner/name；先用 sameName（忽略大小写）对配置项去重，保留先出现的拼写；cli 默认空串"
+        tone: neutral
+      - id: no-repository
+        label: "未配置仓库"
+        note: "去重后为空：resolveDeployment 抛 SetupError repositoryUnset；setup.configured() 为 false，GitHub watch 报告 paused/setupPending 并退出，不创建轮询"
+        tone: danger
+      - id: cli-unset
+        label: "未设置 CLI"
+        note: "repositories 非空但 cli.trim() 为空；抛 SetupError agentCliUnset"
+        tone: danger
+      - id: cli-missing
+        label: "CLI 不可执行"
+        note: "executable() 在 PATH（已排除 worker bin 目录）找不到可执行文件，或名字含相对路径；抛 SetupError agentCliMissing 并附原因"
+        tone: danger
+      - id: account-check
+        label: "探测智能体账号"
+        note: "probe(gh api user)：必须解析为 {login: 字母数字连字符, id: 正整数}；noreply 邮箱格式为 <id>+<login>@users.noreply.github.com"
+        tone: info
+      - id: signed-out
+        label: "无法读取账号"
+        note: "gh api user 调用失败（未登录、网络或退出码非零）；抛 SetupError agentCliSignedOut，附输出"
+        tone: danger
+      - id: no-account
+        label: "账号输出无法解析"
+        note: "gh api user 输出不是合法 GithubUser；抛 SetupError agentCliNoAccount"
+        tone: danger
+      - id: checking-repositories
+        label: "逐仓库检查 push 权限"
+        note: "对 configured 中每个仓库依次 probe(gh api repos/<remote> --jq '{name: .full_name, push: .permissions.push}')；每成功一个就追加到结果 repositories"
+        tone: info
+      - id: ready
+        label: "部署就绪（多仓库）"
+        note: "所有仓库 push=true：repositories 取 gh 返回的 name 并按 sameName 去重，顺序与配置一致，第一个是默认仓库；github.login 为账号 login"
+        tone: success
+      - id: repo-unreadable
+        label: "仓库不可读"
+        note: "gh api repos/<repo> 失败（例如 404 或无权限）；抛 SetupError repositoryUnreadable，记录 account、repository 与输出"
+        tone: danger
+      - id: repo-unreported
+        label: "仓库返回无法解析"
+        note: "返回 JSON 不是 {name: owner/name, push: boolean}；抛 SetupError repositoryUnreported，记录 repository"
+        tone: danger
+      - id: repo-read-only
+        label: "账号不能推送到该仓库"
+        note: "access.push !== true；抛 SetupError repositoryReadOnly，记录 account 与仓库名"
+        tone: danger
+    transitions:
+      - from: config-read
+        to: no-repository
+        event: "解析部署配置"
+        guard: "去重后的 configured 长度为 0（repositories 缺失或为空数组）"
+        action: "抛 SetupError repositoryUnset；setupProblem.place=github；watch 见 configured()=false 报 paused/setupPending"
+      - from: config-read
+        to: cli-unset
+        event: "解析部署配置"
+        guard: "configured 非空且 cli 为空"
+        action: "抛 SetupError agentCliUnset"
+      - from: config-read
+        to: cli-missing
+        event: "解析部署配置"
+        guard: "configured 非空且 cli 不是可执行文件（或为相对路径）"
+        action: "抛 SetupError agentCliMissing"
+      - from: config-read
+        to: account-check
+        event: "仓库列表与 CLI 通过"
+        guard: "configured 非空且 executable() 成功"
+        action: "probe 运行 gh api user"
+      - from: account-check
+        to: signed-out
+        event: "读取账号失败"
+        guard: "probe reject"
+        action: "抛 SetupError agentCliSignedOut"
+      - from: account-check
+        to: no-account
+        event: "账号输出无法解析"
+        guard: "输出不是 GithubUser"
+        action: "抛 SetupError agentCliNoAccount"
+      - from: account-check
+        to: checking-repositories
+        event: "账号解析成功"
+        guard: "得到合法 login 与 id"
+        action: "按 configured 顺序开始探测每个仓库"
+      - from: checking-repositories
+        to: checking-repositories
+        event: "当前仓库可推送"
+        guard: "返回 {name, push: true}"
+        action: "以 sameName 去重后把 name 追加到 repositories（保留 GitHub 返回的大小写）"
+      - from: checking-repositories
+        to: ready
+        event: "所有仓库检查通过"
+        guard: "configured 中每个仓库均 push=true"
+        action: "返回 Deployment；setup.configured()=true；watch 按 max(interval, pollSeconds)*1000 轮询"
+      - from: checking-repositories
+        to: repo-unreadable
+        event: "gh api repos/<repo> 失败"
+        guard: "probe reject（如 404 或无权限）"
+        action: "抛 SetupError repositoryUnreadable（account, repository, output）"
+      - from: checking-repositories
+        to: repo-unreported
+        event: "仓库返回无法解析"
+        guard: "不满足 RepositoryAccess 结构"
+        action: "抛 SetupError repositoryUnreported（repository）"
+      - from: checking-repositories
+        to: repo-read-only
+        event: "没有 push 权限"
+        guard: "access.push !== true"
+        action: "抛 SetupError repositoryReadOnly（account, name）"
+      - from: ready
+        to: ready
+        event: "保存合法的来源设置（panel）"
+        guard: "origin=panel；checkAccounts 重新解析全部仓库均通过"
+        action: "保存并 restart；新的 repositories 列表与默认仓库生效，仍按 sameName 去重"
+      - from: ready
+        to: ready
+        event: "保存零仓库列表被拒绝"
+        guard: "checkAccounts 中 resolveDeployment 抛 repositoryUnset（place=github）"
+        action: "Settings.save 抛 SetupError（HTTP 400）；已保存配置与运行中 Deployment 不变"
+      - from: ready
+        to: ready
+        event: "保存不可推送的仓库被拒绝"
+        guard: "checkAccounts 抛 repositoryReadOnly / repositoryUnreadable / repositoryUnreported"
+        action: "保存被拒绝（HTTP 400）；运行中 Deployment 与轮询仓库不变"
+      - from: ready
+        to: ready
+        event: "非 panel 来源修改仓库或 CLI"
+        guard: "origin 为 tool 或 sync 且 setupChanged"
+        action: "guard 抛 UserError panelOnlyAccounts，不保存"
+    notes:
+      - "GithubConfigSchema 在 GithubAccountsSchema 基础上以 strict 校验；保存来源设置时未知字段（例如旧的 repository）会被拒绝；GithubAccountSchema 的 id trim 后必须匹配 owner/name。"
+      - "部署解析在启动时由 Setup.run、保存 source:github 时由 Setup.checkAccounts 调用；GitHub 相关 SetupError 会让保存失败，Feishu 或部署其他问题不会阻止来源保存。"
+      - "watch 在轮询成功后把 failures 清零；非限流失败累计，达到 failuresBeforeError（默认 3）才 report error；RateLimitError 报 paused/rateLimited 并令 failures=0。"
+      - "pollSeconds 默认 60、范围 60–3600；每次若 GitHub 响应 x-poll-interval 更大则以它为准（最小 60 秒）。"
+      - "运行中的零仓库配置通常来自配置文件或历史 settings 数据（例如旧版未设置 repository）；面板保存空列表会被 checkAccounts 拒绝，不会清空已配置的仓库。"
+      - "部署检查失败时 setup.deployment 不可用；HTTP setup 视图只显示 problem，accounts 为 null。"
+  - id: trigger-routing
+    title: "按仓库的触发器身份、路由与未配置仓库拒绝"
+    audience: "提交者 / 验收者"
+    summary: "GitHub 事件生成的 Trigger 在 id、threads、channel.address 与 meta.repository 中携带仓库；路由与环境变量用 triggerRepository 匹配 deployment.repositories，未匹配则读取用 commands.forRepository 拒绝，发送与提醒用 channel.allowed 与 notice.check 拒绝；查询与默认读取有各自的回退。"
+    direction: LR
+    initial: observed-input
+    states:
+      - id: observed-input
+        label: "收到事件、查询或环境变量请求"
+        note: "通知（notifications）、issues/comments/review-comments 流、订阅线程轮询与 CI 触发都会生成事件；来源 find 查询与工单环境变量的仓库解析也从此进入"
+        tone: neutral
+      - id: trigger-identified
+        label: "生成按仓库的 Trigger"
+        note: "trigger id 由 key(...repository...) 哈希，仓库与编号都参与，不同仓库同编号得到不同 id；thread id 为 <owner>/<repo>:<number>（CI 为 <owner>/<repo>:ci:<branch>）；channel.address 带 repository 与 number；meta.repository 记录仓库"
+        tone: info
+      - id: routed
+        label: "命中监听仓库"
+        note: "triggerRepository(trigger, deployment.repositories) 用 sameName 匹配，返回配置中的拼写；工单环境 DSH_SUPERAGENT_GITHUB_REPOSITORY 用该仓库，NUMBER 取 trigger.meta.number"
+        tone: success
+      - id: defaulted
+        label: "回退第一个监听仓库"
+        note: "trigger 非 GitHub、没有 repository 或仓库不在配置列表时 triggerRepository 返回 undefined；工单环境取 deployment.repositories[0]（列表为空时为空串），DSH_SUPERAGENT_GITHUB_REPOSITORIES 总是全部仓库的逗号拼接"
+        tone: info
+      - id: scoped-read
+        label: "按仓库读取资源"
+        note: "commands.forRepository(repo) 把路径变为 repos/<repo>/...；github-read 资源可写 github/<owner>/<repo>/...，省略仓库时用 trigger 或工单仓库；assessment 的 file/directory 取 read.repository ?? triggerRepository ?? repositories[0]"
+        tone: success
+      - id: refused
+        label: "未配置仓库被拒绝"
+        note: "commands.forRepository 找不到 sameName 匹配时抛 GitHub repository is not configured: <repo>，发生在调用 gh 之前；github-read 显式写未配置仓库同样拒绝"
+        tone: danger
+      - id: channel-blocked
+        label: "发送与提醒的仓库校验"
+        note: "channel.allowed 对带 address.repository 且不在列表的渠道返回 false，outbox 以 channelIgnored 丢弃回执；channel.notice.check 拒绝并提示 Repository <repo> is not in the GitHub Source；address 缺 repository 时 allowed 为 true，发送取 repositories[0]"
+        tone: danger
+      - id: search-expanded
+        label: "搜索展开到按仓库 Thread"
+        note: "githubKind.find(query, config)：纯数字（#12 或 12）为 config.repositories 每个仓库返回 github:<repo>:12；github.com/<owner>/<repo>/pull|issues/<n> URL 只返回 URL 中仓库的 Thread，此处不校验是否监听"
+        tone: info
+    transitions:
+      - from: observed-input
+        to: trigger-identified
+        event: "事件携带仓库与 Issue/PR 编号或分支"
+        guard: "通知、流、订阅线程或 CI 事件进入 issueTrigger / pullTrigger / commentTrigger / branchCiTrigger / ciTrigger"
+        action: "写入 repository、number、isPr、kind 等 meta；threads 与 channel 使用 githubThreadKey / githubCiThreadKey"
+      - from: observed-input
+        to: defaulted
+        event: "计算非 GitHub 或无仓库信息的工单环境变量"
+        guard: "trigger 不是 github，或没有 meta.repository 字段"
+        action: "triggerRepository 返回 undefined → 仓库取 deployment.repositories[0]；NUMBER 为空"
+      - from: observed-input
+        to: search-expanded
+        event: "来源 find 收到查询"
+        guard: "query 匹配 GitHub URL 或 #?<数字>"
+        action: "registry.find 用实例 config 调用 githubKind.find"
+      - from: trigger-identified
+        to: routed
+        event: "路由或生成工单环境变量"
+        guard: "trigger.meta.repository 在 deployment.repositories 中 sameName 匹配"
+        action: "用配置中的仓库拼写；环境 NUMBER 取 trigger 编号，PR_HEAD 仅在 isPr=true 时给出 refs/pull/<number>/head"
+      - from: trigger-identified
+        to: defaulted
+        event: "生成工单环境变量时仓库已不在监听列表"
+        guard: "trigger.meta.repository 不在 deployment.repositories"
+        action: "DSH_SUPERAGENT_GITHUB_REPOSITORY 回退 repositories[0]；NUMBER 仍取 trigger 编号"
+      - from: trigger-identified
+        to: refused
+        event: "读取或轮询该触发器的仓库资源"
+        guard: "目标仓库不在 deployment.repositories"
+        action: "forRepository 抛错，不调用 gh；线程与工单保留写入时的仓库字段"
+      - from: trigger-identified
+        to: channel-blocked
+        event: "向该仓库发送回复或提醒"
+        guard: "channel.address.repository 不在 config.repositories"
+        action: "outbox 以 channelIgnored 结束回执；提醒表单校验返回拒绝原因；sendGithub 也会在 forRepository 处失败"
+      - from: routed
+        to: scoped-read
+        event: "读取该仓库的 Issue/PR/评论/CI"
+        guard: "仓库仍在 deployment.repositories"
+        action: "forRepository(repo).api 生成 repos/<repo>/... 调用"
+      - from: routed
+        to: defaulted
+        event: "配置随后变更，重新计算环境变量"
+        guard: "原仓库已不在 deployment.repositories，triggerRepository 返回 undefined"
+        action: "回退 repositories[0]；旧线程仍在存储中，读取按新列表判断"
+      - from: defaulted
+        to: scoped-read
+        event: "读取默认仓库的资源"
+        guard: "deployment.repositories 至少有一个仓库"
+        action: "forRepository(repositories[0])"
+      - from: defaulted
+        to: defaulted
+        event: "监听列表为空时读取默认仓库"
+        guard: "deployment.repositories 为空"
+        action: "环境变量仓库为空串；Commands.repository 与 forRepository 随后都会抛错，拒绝读取"
+      - from: scoped-read
+        to: refused
+        event: "资源路径显式指定另一个仓库"
+        guard: "github/<owner>/<repo>/... 的仓库不在 config.repositories"
+        action: "readGithub 调 forRepository 抛错，不调用 gh"
+      - from: refused
+        to: refused
+        event: "再次读取同一未配置仓库"
+        guard: "仓库仍在配置列表之外"
+        action: "继续抛 GitHub repository is not configured，不调用 gh"
+      - from: channel-blocked
+        to: channel-blocked
+        event: "重试发送到同一未配置仓库"
+        guard: "config.repositories 仍不含 address.repository"
+        action: "channelAllowed 仍为 false，回执继续被记为 channelIgnored"
+      - from: search-expanded
+        to: search-expanded
+        event: "搜索纯数字编号"
+        guard: "query 为 #?<number>"
+        action: "返回 config.repositories 每个仓库的 github:<repo>:<number> thread"
+      - from: search-expanded
+        to: search-expanded
+        event: "搜索 GitHub Issue/PR URL"
+        guard: "URL 中 owner/repo 匹配 REPOSITORY_PATTERN"
+        action: "只返回该 URL 仓库与编号的 thread，不检查是否在监听列表"
+      - from: search-expanded
+        to: refused
+        event: "读取搜索得到的 Thread"
+        guard: "该 Thread 的仓库不在 deployment.repositories"
+        action: "后续 forRepository 读取抛错；搜索结果本身已返回"
+    notes:
+      - "issueTrigger / pullTrigger 的 id 为 key('github-issue', repository, number)；commentTrigger 的 id 包含 repository、html_url 或编号、comment id 与 version；branchCiTrigger 与 ciTrigger 的 id 同样包含 repository。"
+      - "环境变量由 githubKind.environment.values 生成：仓库取 triggerRepository ?? repositories[0] ?? ''；REPOSITORIES 为全部仓库逗号拼接；NUMBER 仅对 github trigger 取值；PR_HEAD 仅 isPr=true 时非空。"
+      - "ticketRepository（executor 报告查找 PR 与 github 资源读取）优先用 origin Trigger 的仓库，其次工单第一个 follow 的仓库；reportedPull 在来源仓库不匹配时才遍历 follows 与全部监听仓库。"
+      - "scope（策略接收范围）本身对 GitHub 仓库不做拒绝；未配置仓库的拒绝发生在 commands.forRepository、readGithub 与 channel/notice 校验。"
+      - "channel.notice.thread 取 address.repository 或 config.repositories[0]；都为空时退回 github:alert；address.number 必须为正整数。"
+      - "find 查询由 SourceRegistry 以实例化后的 config 调用；同一 query 的各来源结果按 Set 去重 thread 与 terms。"
+  - id: thread-keys
+    title: "GitHub Thread key 形态与旧版单仓库简写的解析和迁移"
+    audience: "提交者 / 验收者"
+    summary: "parseGithubThreadKey 去掉 github: 前缀后解析 <owner>/<repo>:<number> 或 <owner>/<repo>:ci:<branch>；旧版 github:<number>、github:ci:<branch> 运行时解析为 undefined，由 schema 12 迁移按当前配置的仓库补全。"
+    direction: LR
+    initial: key-observed
+    states:
+      - id: key-observed
+        label: "读取 Thread key"
+        note: "key 形如 <source>:<id>，threadKey(ref) 拼为 ref.source + ':' + ref.id；GitHub key 必须以 github: 开头才会被 parseGithubThreadKey 处理"
+        tone: neutral
+      - id: repo-number
+        label: "按仓库 + 编号（有效）"
+        note: "id=<owner>/<repo>:<number>，例如 acme/widgets:7；在第一个冒号前切出仓库，必须匹配 REPOSITORY_PATTERN（两段 owner/name），冒号后必须是纯数字，返回 {repository, number}"
+        tone: success
+      - id: repo-ci
+        label: "按仓库 + 分支 CI（有效）"
+        note: "id=<owner>/<repo>:ci:<branch>，例如 acme/widgets:ci:main；仓库匹配 pattern，冒号后以 ci: 开头且分支非空，返回 {repository, branch}"
+        tone: success
+      - id: legacy-number
+        label: "旧版编号简写 github:<number>"
+        note: "schema 11 及更早的单仓库 key，例如 github:7；id=7 没有仓库段，parseGithubThreadId 返回 undefined；pullsOf 与 pollThread 因此不能识别它是 Issue/PR 线程"
+        tone: warning
+      - id: legacy-ci
+        label: "旧版 CI 简写 github:ci:<branch>"
+        note: "旧版 key github:ci:main；id=ci:main 的仓库段为 ci，不匹配 REPOSITORY_PATTERN，parse 返回 undefined"
+        tone: warning
+      - id: unrecognized
+        label: "无法识别的 key"
+        note: "缺少冒号、仓库段不匹配 pattern（例如 github:foo）、非 github: 前缀或 ci: 后为空：parseGithubThreadKey 返回 undefined，原样保留"
+        tone: danger
+      - id: migrated
+        label: "迁移为按仓库 key"
+        note: "schema 12 迁移读旧简写：纯数字 → github:<repo>:<number>；ci:<branch> → github:<repo>:ci:<branch>；<repo> 取当前 settings 第一个非空 repositories[0].id；已是新形态则不变"
+        tone: info
+    transitions:
+      - from: key-observed
+        to: repo-number
+        event: "解析 github:<owner>/<repo>:<number>"
+        guard: "仓库段匹配 owner/name，冒号后为纯数字"
+        action: "parseGithubThreadKey 返回 {repository, number}；pollThread 用它决定读取的仓库与 Issue/PR 编号"
+      - from: key-observed
+        to: repo-ci
+        event: "解析 github:<owner>/<repo>:ci:<branch>"
+        guard: "仓库段匹配 owner/name，冒号后以 ci: 开头且分支非空"
+        action: "返回 {repository, branch}；分支 CI 线程在 pollThread 中直接返回，不读评论"
+      - from: key-observed
+        to: legacy-number
+        event: "解析旧版 github:<number>"
+        guard: "id 只有纯数字，没有仓库段"
+        action: "parse 返回 undefined；运行时按未知线程处理，等待 schema 12 迁移"
+      - from: key-observed
+        to: legacy-ci
+        event: "解析旧版 github:ci:<branch>"
+        guard: "id 以 ci: 开头且没有仓库段"
+        action: "parse 返回 undefined；运行时按未知线程处理，等待 schema 12 迁移"
+      - from: key-observed
+        to: unrecognized
+        event: "解析其他 key"
+        guard: "无冒号、仓库段不匹配 REPOSITORY_PATTERN 或 ci: 分支为空"
+        action: "返回 undefined；订阅线程上的 GitHub key 无法解析时 pollThread 抛 Subscribed thread has no GitHub issue or PR number"
+      - from: legacy-number
+        to: migrated
+        event: "打开 schema 11（或更早）数据库执行迁移"
+        guard: "settings 能推导出非空 repositories[0].id"
+        action: "生成 github:<repo>:<number>；Thread key/ref/correlated/evaluating、Trigger、Decision、Ticket 与 Outbox 同步改写"
+      - from: legacy-ci
+        to: migrated
+        event: "打开 schema 11（或更早）数据库执行迁移"
+        guard: "settings 能推导出非空 repositories[0].id"
+        action: "rewriteThreadKey 生成 github:<repo>:ci:<branch>；分支 CI Trigger 的 thread 同步改写"
+      - from: legacy-number
+        to: legacy-number
+        event: "迁移时设置没有可用仓库"
+        guard: "migrateTo12 返回 undefined（当前 settings 无 repositories 或首项为空）"
+        action: "旧 key 保留；schema 仍写为 12，后续读取按未知线程处理"
+      - from: migrated
+        to: repo-number
+        event: "迁移后再次解析编号 Thread"
+        guard: "新 key 为 <repo>:<number>"
+        action: "parse 返回 {repository, number}，路由与轮询使用按仓库身份"
+      - from: migrated
+        to: repo-ci
+        event: "迁移后再次解析 CI Thread"
+        guard: "新 key 为 <repo>:ci:<branch>"
+        action: "parse 返回 {repository, branch}"
+      - from: repo-number
+        to: repo-number
+        event: "迁移遇到已是按仓库的编号 key"
+        guard: "parseGithubThreadId(id) 成功（仓库与纯数字编号）"
+        action: "保持不变；不重复加仓库前缀"
+      - from: repo-ci
+        to: repo-ci
+        event: "迁移遇到已是按仓库的 CI key"
+        guard: "parseGithubThreadId(id) 成功（仓库与 ci:<branch>）"
+        action: "保持不变"
+      - from: unrecognized
+        to: unrecognized
+        event: "迁移遇到无法识别的 GitHub key"
+        guard: "非 github: 前缀，或 github: 后既非纯数字也非 ci:<branch>"
+        action: "原样保留；非 GitHub 记录不受影响"
+    notes:
+      - "parseGithubThreadKey 要求 key 以 github: 开头；parseGithubThreadId 用第一个冒号切分，仓库必须是两段 owner/name（REPOSITORY_PATTERN），编号只接受纯数字，CI 只接受 ci:<branch>。"
+      - "githubThreadKey(repo, n) 生成 github:<repo>:<n>；githubCiThreadKey(repo, branch) 生成 github:<repo>:ci:<branch>；githubThreadId 与 githubCiThreadId 是去掉 github: 前缀的 id。"
+      - "Thread ref 的 id 不含 source 前缀；例如 Thread key github:acme/widgets:7 对应 ref.id=acme/widgets:7，Trigger threads 同样保存 ref.id。"
+      - "pullsOf 从 ticket.follows 的 thread 中取 PR；旧简写解析为 undefined 时不会计入 PR 列表；ticketRepository 也是从 github trigger.meta.repository 或 follow 解析出的仓库取值。"
+      - "迁移由 rewriteThreadKey 读取旧简写：只有 github: 前缀的 key 才改；纯数字与 ci:<branch> 两种旧形态按推导仓库补全；其他形态原样保留。"
+      - "迁移后 ref.id 与 key 同时更新：先按旧 key 删除 thread 行，再保存新 key 的行，避免主键冲突。"
+  - id: poll-round
+    title: "GitHub 轮询轮次：按仓库的通知游标、读取重试、流/CI/PR 缓存与失败上报"
+    audience: "提交者 / 验收者"
+    summary: "pollRound 遍历 deployment.repositories：每个仓库的 since、retry、cursor、poll、stream、branchCi、ci 都带仓库键；单条读取失败进入 24 小时重试窗口，410 删除或超时放弃；轮次结束按失败与否上报 ready 或抛错。"
+    direction: LR
+    initial: round-start
+    states:
+      - id: round-start
+        label: "轮次开始"
+        note: "newRound 记录 started 与 signal；repositories 取 deployment.repositories；stopped(ctx, round) 在 signal 中止或 ctx.config(SOURCE) 为空时为 true"
+        tone: neutral
+      - id: notifications
+        label: "逐仓库读通知"
+        note: "对每个 repository 调 pollNotifications：since 取 KV.github.since(<repo>)，缺省用 round.started；通知按 repository.full_name 过滤；多页时 commands.pages；x-poll-interval 决定 interval（最小 60 秒）"
+        tone: info
+      - id: notification-read-ok
+        label: "单条通知读取成功"
+        note: "readNotified 读取 Issue 或 PR 的开新与评论（conversation/inline/review）；写 KV.github.cursor(<repo>, <number>)；删除 retries[number] 并清除该线程 pollError"
+        tone: success
+      - id: retry-wait
+        label: "失败等待重试"
+        note: "读取失败且非 410：retries[number] = {since, pr, failedAt 首次失败时间, attempts+1}；failed() 写线程 pollError；轮次结束把 retries 原子写回 KV.github.retries(<repo>)"
+        tone: warning
+      - id: abandoned
+        label: "24 小时后放弃"
+        note: "round.started 与 failedAt 相差 ≥ 24 小时：删除 retries，计入 round.abandoned；ready detail 显示 dropped after their reads kept failing"
+        tone: danger
+      - id: dropped
+        label: "410 已删除"
+        note: "读取返回 CliError code=410（GitHub 上已删除）：删除 retries，计入 round.dropped；ready detail 显示 deleted on GitHub"
+        tone: danger
+      - id: streams
+        label: "逐仓库读流"
+        note: "pollRepository 对 issues、comments、review-comments 三条流按 observeIssues/observePulls/observeComments 开关读取；关闭时把 KV.github.stream(<repo>, <id>) 设为 undefined（清除）；开启时保存 since、started 与 etag"
+        tone: info
+      - id: branch-ci
+        label: "默认分支 CI"
+        note: "observeCi=true 时 pollBranchCi 读默认分支、head sha 与 pullChecks；KV.github.branchCi(<repo>) 存 branch、failures、revision；同一默认分支的 failures 列表变化才 revision+1 并 branchCiTrigger，线程为 github:<repo>:ci:<branch>"
+        tone: info
+      - id: branch-ci-off
+        label: "关闭 CI 的清理"
+        note: "observeCi=false 时只保留 branchCi.revision，清掉 branch 与 failures，不调用 gh"
+        tone: neutral
+      - id: pull-tracked
+        label: "PR 与检查跟踪"
+        note: "pollTicketPulls 对开放工单的 open follow 读 PR；pull() 用 KV.github.poll(<repo>, <number>).pull 做 ETag 缓存；open PR 调 pollChecks；KV.github.ci(<repo>, <number>) 存 fingerprint、revision、notifiedFingerprint、notifiedAt"
+        tone: info
+      - id: pull-ended
+        label: "PR 合并或关闭"
+        note: "observePull 见 state=closed 或 merged=true 时 closePull：开放工单的 open follows 含同仓库同编号时 threadClosed 记 merged/closed；已结束 PR 不再 pollChecks"
+        tone: warning
+      - id: threads
+        label: "订阅线程轮询"
+        note: "pollThreads 遍历订阅线程；编号线程从 parseGithubThreadId(ref.id) 取仓库与编号，since 取 KV.github.cursor(<repo>, <number>) 或 thread.createdAt；conversation/inline/reviews 的 ETag 缓存在 KV.github.poll(<repo>, <number>)"
+        tone: info
+      - id: ready
+        label: "轮次就绪"
+        note: "无 failures、无 round.failures 且未中止：report github state=ready，detail 为 <count> notifications; next poll ≥ <interval>s 加 dropped/abandoned/skipped 摘要；返回 interval"
+        tone: success
+      - id: failed
+        label: "轮次失败"
+        note: "失败时 throw：通知失败优先抛 failures[0]；否则 round.failures 非空抛 <n> GitHub reads failed: ...；watch 累计失败次数，达到 failuresBeforeError（默认 3）才 report error"
+        tone: danger
+      - id: rate-limited
+        label: "限流暂停"
+        note: "stopIfLimited 识别 403/429 的限流：抛 RateLimitError；watch 设 failures=0、interval=max(60, ceil((retryAt-now)/1000)) 并 report paused/rateLimited；不报告 pollFailures"
+        tone: warning
+      - id: aborted
+        label: "轮次中止"
+        note: "signal 中止或来源配置被移除：后续仓库/线程被 stopped 跳过；pollRound 在 signal.aborted 时直接返回当前 interval，不 report ready 或 failed"
+        tone: neutral
+    transitions:
+      - from: round-start
+        to: notifications
+        event: "轮询开始"
+        guard: "ctx.configured() 且来源启用、ctx.config(SOURCE) 存在；stopped 为 false"
+        action: "pollRound 遍历 repositories，先按仓库 pollNotifications"
+      - from: round-start
+        to: aborted
+        event: "signal 中止或来源配置被移除"
+        guard: "stopped(ctx, round) 为 true"
+        action: "跳过剩余仓库和线程；不 report；返回当前 interval"
+      - from: notifications
+        to: notification-read-ok
+        event: "单条通知读取成功"
+        guard: "readNotified 正常返回"
+        action: "删除 retries[number]；写 KV.github.cursor(<repo>, <number>)；清 pollError"
+      - from: notifications
+        to: retry-wait
+        event: "单条通知读取失败"
+        guard: "非 410 且 failedAt 距今 < 24 小时（未停止、未限流）"
+        action: "retries[number] 记录 failedAt 与 attempts+1；failed() 写 pollError；轮次末存回 KV.github.retries(<repo>)"
+      - from: notifications
+        to: dropped
+        event: "单条通知读取返回 410"
+        guard: "deleted(error) 为 true"
+        action: "failed() 计入 round.dropped；删除 retries[number]"
+      - from: notifications
+        to: rate-limited
+        event: "通知读取触发限流"
+        guard: "stopIfLimited 抛 RateLimitError"
+        action: "跳过该仓库剩余步骤；watch 报 paused/rateLimited，failures 清零，等待 retryAt"
+      - from: notifications
+        to: aborted
+        event: "通知读取期间轮次中止"
+        guard: "stopped(ctx, round) 为 true"
+        action: "该仓库剩余 items 与后续仓库不再读取"
+      - from: notification-read-ok
+        to: notifications
+        event: "继续下一条通知或该仓库处理结束"
+        guard: "仍有 items 或需处理下一仓库"
+        action: "循环处理；通知循环结束后原子写 since 与 retries"
+      - from: retry-wait
+        to: abandoned
+        event: "失败超过 24 小时"
+        guard: "round.started - retry.failedAt >= RETRY_WINDOW_MS"
+        action: "failed(..., abandoned=true) 计入 round.abandoned；删除 retries"
+      - from: retry-wait
+        to: notifications
+        event: "下一轮通知读取"
+        guard: "编号仍在 retries 且未超 24 小时"
+        action: "合并进 items，since 取 max(cursor, 通知 since)"
+      - from: abandoned
+        to: notifications
+        event: "继续处理下一条或下一轮"
+        guard: "retries 已删除"
+        action: "不再重试该编号"
+      - from: dropped
+        to: notifications
+        event: "继续处理下一条或下一轮"
+        guard: "retries 已删除"
+        action: "不再读取该编号"
+      - from: notifications
+        to: streams
+        event: "该仓库通知轮完成"
+        guard: "未停止且未抛限流"
+        action: "atomic 写 KV.github.since(<repo>)=cursorAt(round.started) 与 KV.github.retries(<repo>)；然后 pollRepository"
+      - from: streams
+        to: branch-ci
+        event: "observeCi=true"
+        guard: "config.observeCi 为 true"
+        action: "pollBranchCi 读取并可能 receive branchCiTrigger"
+      - from: streams
+        to: branch-ci-off
+        event: "observeCi=false"
+        guard: "config.observeCi 为 false"
+        action: "清除 branchCi 的 branch 与 failures，仅保留 revision；不调用 gh"
+      - from: streams
+        to: rate-limited
+        event: "流或默认分支 CI 读取触发限流"
+        guard: "stopIfLimited 抛 RateLimitError"
+        action: "watch 报 paused/rateLimited，failures 清零"
+      - from: streams
+        to: aborted
+        event: "流读取期间轮次中止"
+        guard: "stopped(ctx, round) 为 true"
+        action: "不再读取该仓库剩余流与后续仓库"
+      - from: branch-ci
+        to: pull-tracked
+        event: "仓库流与默认分支 CI 完成"
+        guard: "未停止、未失败"
+        action: "处理下一仓库或进入 pollTicketPulls"
+      - from: branch-ci
+        to: rate-limited
+        event: "默认分支 CI 读取触发限流"
+        guard: "stopIfLimited 抛 RateLimitError"
+        action: "watch 报 paused/rateLimited，failures 清零"
+      - from: branch-ci
+        to: aborted
+        event: "默认分支 CI 读取期间轮次中止"
+        guard: "stopped(ctx, round) 为 true"
+        action: "不再读取该仓库剩余步骤"
+      - from: branch-ci-off
+        to: pull-tracked
+        event: "仓库流处理完成"
+        guard: "未停止"
+        action: "处理下一仓库或进入 pollTicketPulls"
+      - from: pull-tracked
+        to: pull-ended
+        event: "PR 状态为 closed 或 merged=true"
+        guard: "observePull 判定 ended"
+        action: "closePull 对关联开放工单记 threadClosed(merged/closed)；不 pollChecks"
+      - from: pull-tracked
+        to: pull-tracked
+        event: "open PR 的 CI 指纹变化"
+        guard: "fingerprint !== notified 且 total>0 且（settled 或距上次通知 ≥ 5 分钟）"
+        action: "revision+1，receive ciTrigger(<repo>, pr, revision, ...)；写 notifiedFingerprint 与 notifiedAt"
+      - from: pull-tracked
+        to: threads
+        event: "开放工单 PR 轮询完成"
+        guard: "未停止且没有剩余 PR ref"
+        action: "pollThreads"
+      - from: pull-ended
+        to: pull-tracked
+        event: "同一轮继续下一个工单 PR"
+        guard: "仍有未处理的其他仓库或编号 ref"
+        action: "继续 pollTicketPulls 的下一条 ref"
+      - from: pull-ended
+        to: threads
+        event: "最后一个工单 PR 已结束"
+        guard: "没有剩余 ref 且未停止"
+        action: "进入 pollThreads"
+      - from: pull-tracked
+        to: rate-limited
+        event: "PR 或 PR CI 读取触发限流"
+        guard: "stopIfLimited 抛 RateLimitError"
+        action: "watch 报 paused/rateLimited，failures 清零"
+      - from: pull-tracked
+        to: aborted
+        event: "PR 轮询期间轮次中止"
+        guard: "stopped(ctx, round) 为 true"
+        action: "不再读取剩余 PR 与订阅线程"
+      - from: threads
+        to: threads
+        event: "订阅线程是分支 CI 线程"
+        guard: "parseGithubThreadId 返回 branch（无 number）"
+        action: "pollThread 直接返回，不读评论"
+      - from: threads
+        to: ready
+        event: "所有读取无失败且未中止"
+        guard: "failures 为空、round.failures 为空、signal 未中止"
+        action: "report ready（count notifications; next poll ≥ interval s；附 dropped/abandoned/skipped）；返回 interval"
+      - from: threads
+        to: failed
+        event: "通知或读取失败"
+        guard: "failures.length>0 或 round.failures.length>0"
+        action: "throw；watch 计失败次数，达阈值报 error；下一轮重试"
+      - from: threads
+        to: rate-limited
+        event: "订阅线程读取触发限流"
+        guard: "RateLimitError"
+        action: "watch 报 paused/rateLimited，failures 清零"
+      - from: threads
+        to: aborted
+        event: "订阅线程轮询期间轮次中止"
+        guard: "stopped(ctx, round) 为 true"
+        action: "停止读取剩余线程，不 report"
+      - from: ready
+        to: round-start
+        event: "等待间隔后下一轮"
+        guard: "watch 以 max(interval, pollSeconds)*1000 暂停后"
+        action: "newRound 重来；failures 清零"
+      - from: failed
+        to: round-start
+        event: "等待间隔后下一轮"
+        guard: "watch 以 max(interval, pollSeconds)*1000 暂停后"
+        action: "重试；成功后 failures 清零"
+      - from: rate-limited
+        to: round-start
+        event: "到达限流 retryAt 后下一轮"
+        guard: "watch 等待 interval=max(60, ceil((retryAt-now)/1000)) 秒"
+        action: "failures 清零，newRound 重来"
+    notes:
+      - "每个仓库的持久状态键都带仓库：github-since:<repo>、github-retry:<repo>、github-cursor:<repo>:<n>、github-poll:<repo>:<n>、github-stream:<repo>:<stream>、github-branch-ci:<repo>、github-ci:<repo>:<n>；一个仓库的失败与游标不影响另一个仓库。"
+      - "pollRound 的仓库来自部署解析后的 deployment.repositories（去重后的监听列表），不是 config.repositories 原始值。"
+      - "轮次内 pull() 对同仓库同编号 PR 只读一次（round.pulls 缓存），并调用 observePull 更新 Thread facts 与工单绑定。"
+      - "pollNotifications 的 items 合并 KV.github.retries(<repo>) 中的待重试编号；通知过滤要求 notification.repository.full_name 与当前仓库 sameName。"
+      - "pollThreads 跳过 round.read 中已读的编号（round.read 以 <repo>:<number> 为 id），避免同轮重复读通知与线程。"
+      - "CI 通知节流：PR CI 在 checks/statuses 总数>0 且（全部结束或距上次通知 ≥ 5 分钟）才发 ciTrigger；branch CI 在同一默认分支的 failures 列表变化时发 branchCiTrigger；revision 递增并进入 trigger id。"
+  - id: migration-12
+    title: "schema 11→12 迁移：旧单仓库 GitHub 记录改写为按仓库身份与游标"
+    audience: "提交者 / 验收者"
+    summary: "Store 打开时 version<12 执行 migrateTo12：先从 settings（含历史 settings-version）推导旧仓库，再把 Thread/Trigger/Decision/Ticket/Outbox 的 GitHub 身份改写为 github:<repo>:...，把 KV 游标/重试/流/CI 键重命名为 <repo> 后缀；事务失败整体回滚。"
+    direction: LR
+    initial: schema-11
+    states:
+      - id: schema-11
+        label: "schema 11 状态"
+        note: "Store 打开时读 kv.schema：version 11 直接 migrateTo12；version 10 先 migrateTo11 再 migrateTo12；version 未定义的新库不跑迁移，直接写 12；version >12 报 Unsupported，<10 报 tooOld"
+        tone: neutral
+      - id: settings-derived
+        label: "从设置推导旧仓库"
+        note: "migrateSettingsForRepositories 遍历所有 settings-version:*：config 有 repository 字段且没有 repositories 数组时转成 repositories:[{id}]（id trim，空则 []）；再用当前 store.settings() 的 github.config.repositories 找第一个非空 id 作为旧仓库"
+        tone: info
+      - id: no-legacy-repository
+        label: "无可用仓库，跳过记录改写"
+        note: "当前 settings 没有非空仓库 id：不重写任何 Thread/Trigger/Decision/Ticket/Outbox 与 GitHub KV；migrateTo12 直接返回，事务随后仍把 schema 写为 12"
+        tone: warning
+      - id: rewrite-identity
+        label: "改写 GitHub 身份"
+        note: "rewriteThreadKey/rewriteThreadId 仅改写 github: 前缀或 GitHub ref：旧编号与 CI 简写补上 <repo>，已是新形态则不变；Thread、Trigger、Decision、Ticket、Outbox 中的 GitHub 身份一并改写"
+        tone: info
+      - id: rewrite-cursors
+        label: "重命名按仓库游标"
+        note: "rename 旧键到 <repo> 后缀：github-since、github-retry、github-branch-ci；github-cursor:<n>、github-poll:<n>、github-ci:<n> 仅纯数字编号；github-stream:<stream> 仅 stream 名不含冒号；目标键已存在则保留目标、删除旧键"
+        tone: info
+      - id: schema-12
+        label: "schema 12 就绪"
+        note: "事务提交，kv.schema=12；之后再次打开不迁移；运行时按仓库键与按仓库 Thread key 使用"
+        tone: success
+      - id: rolled-back
+        label: "迁移失败回滚"
+        note: "任一步骤抛错：atomic savepoint 回滚全部改写与 schema 写入，Store 抛出 The orchestrator database is unchanged at schema <旧版本>: its migration to schema 12 failed: <步骤>: <原因>；数据库保持旧版，不会半迁移"
+        tone: danger
+    transitions:
+      - from: schema-11
+        to: settings-derived
+        event: "打开 Store，version < 12"
+        guard: "version 存在且 10 ≤ version < 12"
+        action: "migrateTo12 开始：先执行 migrateSettingsForRepositories"
+      - from: settings-derived
+        to: no-legacy-repository
+        event: "无法从设置推导仓库"
+        guard: "当前 settings.sources.github.config.repositories 首个非空 id 不存在"
+        action: "直接返回；不重写任何 GitHub 记录"
+      - from: no-legacy-repository
+        to: schema-12
+        event: "迁移事务继续"
+        guard: "未抛错"
+        action: "写入 schema=12；旧记录与旧键保持原样"
+      - from: settings-derived
+        to: rewrite-identity
+        event: "推导出旧仓库"
+        guard: "找到非空 repositories[0].id"
+        action: "以该仓库为旧单仓库身份重写记录"
+      - from: settings-derived
+        to: rolled-back
+        event: "设置版本改写抛错"
+        guard: "settings-version 记录读写或转换异常"
+        action: "回滚；Store 报错，schema 不变"
+      - from: rewrite-identity
+        to: rewrite-identity
+        event: "遇到已是按仓库格式的 GitHub 记录"
+        guard: "parseGithubThreadId(id) 成功"
+        action: "key、ref.id、correlated 保持不变；仅缺少 meta.repository 时补写"
+      - from: rewrite-identity
+        to: rewrite-identity
+        event: "遇到非 GitHub 或无法识别的记录"
+        guard: "非 github: 前缀，或既非纯数字也非 ci:<branch>"
+        action: "原样保留（非 GitHub Thread/Trigger/Ticket 不改写）"
+      - from: rewrite-identity
+        to: rewrite-identity
+        event: "Thread key 改写"
+        guard: "旧 key 为 github:<n> 或 github:ci:<branch>"
+        action: "先删除旧 key 行再保存新 key；meta.repository 缺省时用 ref.id 解析出的仓库或推导仓库"
+      - from: rewrite-identity
+        to: rewrite-cursors
+        event: "Thread/Trigger/Decision/Ticket/Outbox 全部改写完成"
+        guard: "未抛错"
+        action: "进入 KV 游标与流状态迁移"
+      - from: rewrite-identity
+        to: rolled-back
+        event: "记录改写抛错"
+        guard: "任一 store 读写或保存异常"
+        action: "回滚全部；schema 不变"
+      - from: rewrite-cursors
+        to: rewrite-cursors
+        event: "旧键与目标键同时存在"
+        guard: "store.get(to) !== undefined"
+        action: "保留目标值，只删除旧键"
+      - from: rewrite-cursors
+        to: schema-12
+        event: "游标与流键迁移完成"
+        guard: "所有 rename 无错误"
+        action: "RELEASE savepoint；schema=12"
+      - from: rewrite-cursors
+        to: rolled-back
+        event: "游标迁移抛错"
+        guard: "rename 期间 store 读写异常"
+        action: "回滚；schema 不变"
+      - from: schema-12
+        to: schema-12
+        event: "再次打开 Store"
+        guard: "version === SCHEMA_VERSION"
+        action: "不运行迁移，直接按按仓库键读取"
+      - from: rolled-back
+        to: rolled-back
+        event: "重新打开仍失败或仍无可用仓库的数据库"
+        guard: "磁盘仍是旧 schema 且失败点相同"
+        action: "再次抛出同样的迁移错误；需修复数据或换新 state 目录"
+    notes:
+      - "迁移整体包在 Store.atomic 的 savepoint 中：任一步抛错都 ROLLBACK TO savepoint，schema 不写成 12；错误消息包装为 The orchestrator database is unchanged at schema N: its migration to schema 12 failed: ...。"
+      - "settings 里的旧字段是 repository 字符串（单仓库）；migrateSettingsForRepositories 把它转为 repositories:[{id}]，并同步改写每个历史 settings-version；已有 repositories 数组的版本原样跳过。"
+      - "Thread 改写：key 用 rewriteThreadKey，ref.id 用 rewriteThreadId；correlated 与 evaluating.threadKey 也改写；GitHub Thread 若 meta.repository 缺失，用 ref.id 解析出的仓库，解析不到则用推导仓库。"
+      - "Trigger 改写：GitHub Trigger 的 threads 中 source=github 的 ref.id 改写；channel.source=github 时 channel.thread 改写并给 address.repository 补仓库；Trigger meta.repository 缺失时补仓库。"
+      - "Ticket 改写：follows 的 thread 全部走 rewriteThreadKey；channels 中 source=github 的改写 thread 并补 address.repository；Outbox 中 source=github 的 channel 同理。"
+      - "游标改写：github-since、github-retry、github-branch-ci 这三个旧键直接加 :<repo>；github-cursor/poll/ci 只处理旧编号后缀；github-stream 只处理不含冒号的旧 stream 名；新形态键（含冒号）不会被误改。"
+  - id: pull-claim
+    title: "PR 认领与结束按仓库隔离：报告时查找 PR、错配拒绝与合并/关闭结束工单"
+    audience: "提交者 / 验收者"
+    summary: "Executor 的 orchestrator_report 带 pr_number 时，reportedPull 在来源仓库或（follows + 全部监听仓库）中查找 PR，跳过 404/410，优先选通过 pullRefusal 的；claimPull 绑定 thread github:<repo>:<n> 并记录 own；observePull 在 closed/merged 时结束工单。"
+    direction: LR
+    initial: pr-reported
+    states:
+      - id: pr-reported
+        label: "报告带 pr_number"
+        note: "orchestrator_report 的 pr_number 非空；ticketId 为当前执行工单；reportedPull 读取 ctx.tickets.get 与 origin Trigger"
+        tone: neutral
+      - id: ticket-ended
+        label: "工单已结束"
+        note: "current 不存在或 liveTicket(current) 为 false（PR 已关闭或工作已结束）；直接抛 Ticket ended (PR was closed or work finished); do not resume it"
+        tone: danger
+      - id: candidates
+        label: "候选仓库列表"
+        note: "originTrigger 的仓库 = triggerRepository(origin, deployment.repositories)；命中则只用 [originRepository]；否则 = follows 中（open=true）的仓库去重后 ∪ deployment.repositories"
+        tone: info
+      - id: probing
+        label: "逐仓库读取 PR"
+        note: "对候选仓库按顺序用 commands.forRepository(repo).withSignal(signal) 调 readPull(number)"
+        tone: info
+      - id: read-failed
+        label: "读取 PR 失败"
+        note: "readPull 抛非 404/410 的 CliError 或其他异常：原样抛出，不继续后面的仓库"
+        tone: danger
+      - id: located
+        label: "选中可读 PR"
+        note: "readable 至少一条：返回第一条 pullRefusal 为空者，否则 readable[0]；此处尚未写线程或工单"
+        tone: success
+      - id: refused
+        label: "PR 不属于该工单或已被占用"
+        note: "pullRefusal 非空：来源 PR（同仓库同编号且 isPr=true）不对，也不是 agent 的同分支 PR；或 open 工单中已有同仓库同编号 PR 归其他工单；抛错且报告事务回滚"
+        tone: danger
+      - id: bound
+        label: "绑定 PR 线程"
+        note: "claimPull：pr.state=open 且 follow 不存在、已 closed 或（opened && !own）时 bindThread；follow thread=github:<repo>:<n>；own=agentPull && ticketBranch"
+        tone: success
+      - id: ignored-closed
+        label: "已关闭 PR 不绑定"
+        note: "pr.state=closed 或 merged=true：claimPull 不绑定，报告仍继续；随后 observePull 按关闭/合入结束工单"
+        tone: warning
+      - id: ended-merged
+        label: "合并结束工单"
+        note: "closePull：merged=true，找 open 工单中 follows 含同仓库同编号者，threadClosed(... 'merged', merged_at ?? closed_at ?? now)；outcome=merged"
+        tone: success
+      - id: ended-closed
+        label: "关闭结束工单"
+        note: "closePull：!merged，threadClosed(... 'closed', closed_at ?? now)；outcome=closed；未合并"
+        tone: warning
+      - id: not-found
+        label: "所有候选仓库都没有该 PR"
+        note: "readable 为空（所有候选 404/410 或候选为空）→ 抛 No pull request #<n> was found in the watched repositories; omit pr_number when no PR exists"
+        tone: danger
+    transitions:
+      - from: pr-reported
+        to: ticket-ended
+        event: "报告时工单已结束"
+        guard: "current 不存在或 !liveTicket(current)"
+        action: "抛 Ticket ended...，不读取 PR、不报告"
+      - from: pr-reported
+        to: candidates
+        event: "工单仍有效且带 pr_number"
+        guard: "liveTicket(current) 为 true"
+        action: "reportedPull 计算候选仓库"
+      - from: candidates
+        to: probing
+        event: "开始按候选仓库读 PR"
+        guard: "候选仓库非空"
+        action: "逐个 readPull(number)"
+      - from: candidates
+        to: not-found
+        event: "候选仓库为空"
+        guard: "repositories 为空"
+        action: "readable 为空 → 抛未找到"
+      - from: probing
+        to: probing
+        event: "该仓库返回 404 或 410"
+        guard: "CliError code 为 404 或 410"
+        action: "跳过该仓库，继续下一个"
+      - from: probing
+        to: read-failed
+        event: "该仓库读取抛其他错误"
+        guard: "不是 404/410 的 CliError 或其他异常"
+        action: "直接抛出，不继续候选"
+      - from: probing
+        to: located
+        event: "至少一个仓库读到 PR"
+        guard: "readable.length > 0"
+        action: "选择第一条通过 pullRefusal 的，否则 readable[0]"
+      - from: probing
+        to: not-found
+        event: "所有候选仓库都跳过"
+        guard: "readable 为空"
+        action: "抛 No pull request #<number> was found in the watched repositories"
+      - from: located
+        to: refused
+        event: "报告绑定 PR"
+        guard: "pullRefusal 返回非空字符串"
+        action: "抛错；store.atomic 回滚报告与绑定"
+      - from: located
+        to: bound
+        event: "报告绑定 PR"
+        guard: "pullRefusal 为空、pr.state=open 且 follow 需绑定"
+        action: "claimPull → bindThread + threads.patch；follow 的 own=agentPull && ticketBranch"
+      - from: located
+        to: ignored-closed
+        event: "报告绑定 PR"
+        guard: "pr.state=closed 或 merged=true"
+        action: "claimPull 不绑定；orchestrator_report 继续记录报告"
+      - from: bound
+        to: ended-merged
+        event: "轮询 observePull 见 merged=true 且 state=closed"
+        guard: "open 工单的 open follows 含同仓库同编号"
+        action: "closePull 调 threadClosed(... 'merged', at)；工单以 merged 结束"
+      - from: bound
+        to: ended-closed
+        event: "轮询 observePull 见 state=closed 且未合并"
+        guard: "open 工单的 open follows 含同仓库同编号"
+        action: "closePull 调 threadClosed(... 'closed', at)；工单以 closed 结束"
+      - from: ignored-closed
+        to: ignored-closed
+        event: "observePull 再次看到已结束 PR"
+        guard: "没有 open 工单的 open follows 含该仓库与编号"
+        action: "closePull 无操作；只更新该线程 autoMerge facts"
+      - from: ended-merged
+        to: ended-merged
+        event: "再次 observePull 已合并 PR"
+        guard: "已无匹配的 open follow"
+        action: "closePull 无操作；线程 facts 只显示 autoMerge 为 null"
+      - from: ended-closed
+        to: ended-closed
+        event: "再次 observePull 已关闭 PR"
+        guard: "已无匹配的 open follow"
+        action: "closePull 无操作；线程 facts 只显示 autoMerge 为 null"
+    notes:
+      - "reportedPull 读取 PR 用 PullSchema；号码必须在候选仓库解析成功；候选仓库用 Set 去重，follows 仓库与 deployment.repositories 可能重复。"
+      - "pullRefusal 的 started 条件要求来源 Trigger 的 source=github、meta.isPr=true、meta.number===pr.number 且 meta.repository 与当前仓库 sameName；否则只能用 agentPull && ticketBranch 认领。"
+      - "claimPull 只在 pr.state=open 时绑定；已存在的 follow 在已关闭时重新绑定，在 opened 且 !own 时升级为 own；已结束的 PR 不绑定但仍可被报告记录。"
+      - "observePull 对 open PR：若 agentPull 且恰有一个 open 工单的 execution.name 等于分支最后一段，则 claimPull；reopened（follow.closed）或该工单的 open follows 全是同一个仓库同编号时也会认领。"
+      - "closePull 只对 open 工单的 open follows（!closed）中同仓库且同编号的项触发 threadClosed；已关闭的 follow 不算，因此不会结束其他仓库同编号 PR 的工单。"
+      - "agentPull 要求 PR 作者是 deployment.github.login（sameName）且 pr.head.repo.full_name 在 deployment.repositories 中；PR 结束通知 pullEndNotices 只发往非 GitHub 渠道，文本按请求是否含汉字选中英文。"
