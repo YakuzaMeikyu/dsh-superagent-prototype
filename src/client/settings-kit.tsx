@@ -184,7 +184,8 @@ function RowsField({ field, value, saved, onChange, labels, refreshLabels }: {
   const rowName = (row: Row) => (named && row[named.key]) || labels[row[key.key] ?? ''] || row[key.key] || ''
   const cell = (row: Row, index: number, column: Column) => {
     const id = row[key.key] ?? '', change = (next: string) => set(index, { ...row, [column.key]: next })
-    if (column === key && (savedKeys.has(id) || (!choose && labels[id]))) {
+    const editable = column.type === 'text' && column.editable === true
+    if (column === key && !editable && (savedKeys.has(id) || (!choose && labels[id]))) {
       return <span key={column.key} className={labels[id] ? 'dt-row-label' : 'dt-row-label dt-mono'} title={id}>{labels[id] ?? id}</span>
     }
     if (column === key && choose) {
@@ -203,6 +204,7 @@ function RowsField({ field, value, saved, onChange, labels, refreshLabels }: {
     return <Input key={column.key} className={column.optional ? undefined : 'dt-mono'} aria-label={localized(t, column.label)}
       placeholder={localized(t, column.label)}
       required={!column.optional} pattern={column.pattern} spellCheck={false} value={row[column.key] ?? ''}
+      onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }}
         onChange={event => change(event.target.value)} />
   }
   return <div className="dt-field">

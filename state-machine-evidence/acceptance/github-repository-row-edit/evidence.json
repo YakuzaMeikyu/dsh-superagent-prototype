@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "generator": {
+    "name": "state-machine-evidence",
+    "version": "0.3.0",
+    "png_scale": 2
+  },
+  "acceptance": {
+    "kind": "pr",
+    "id": "github-repository-row-edit",
+    "title": "GitHub 监听仓库行保持可编辑并以 Enter 确认：面板状态机验收",
+    "ref": "fix 50cb341（基线 3ce12c9）"
+  },
+  "source": {
+    "file": "acceptance.yaml",
+    "bytes": 23228,
+    "sha256": "2909d96e8f4d18facb76e03e03500389f8a834d02070070458a85e6bdfd90fda"
+  },
+  "machines": [
+    {
+      "id": "repository-row-edit",
+      "title": "GitHub 仓库行：加载/保存后保持可编辑，Enter 确认不提交表单",
+      "initial": "saved-editable",
+      "direction": "LR",
+      "terminal_states": [],
+      "state_count": 7,
+      "transition_count": 25,
+      "svg": {
+        "file": "repository-row-edit.svg",
+        "bytes": 44739,
+        "sha256": "3893b52c3d86cc6b6fee7e691f2d1a897269ceb8ab1e177c45fac6abf8f2dfe3",
+        "width": 2100,
+        "height": 2658
+      },
+      "png": {
+        "file": "repository-row-edit.png",
+        "bytes": 1698928,
+        "sha256": "9a294043b8c839781336fe7d5a09cc09b627868ce1048b0616554d05e857d0e6",
+        "width": 4200,
+        "height": 5316
+      },
+      "audience": "提交者 / 验收者",
+      "summary": "RowsField 对 editable 的文本 key 列始终渲染 Input；GitHub repositories 行声明 editable: true。输入/粘贴只写草稿，Enter 阻止外层 form 提交并 blur，Save 才 PUT 到服务端，失败/冲突保留草稿且行仍可编辑。"
+    },
+    {
+      "id": "draft-save-lifecycle",
+      "title": "草稿保存状态机：useDraft 的 clean/editing/saving/awaitingRevision 与拒绝/冲突",
+      "initial": "load",
+      "direction": "LR",
+      "terminal_states": [],
+      "state_count": 9,
+      "transition_count": 39,
+      "svg": {
+        "file": "draft-save-lifecycle.svg",
+        "bytes": 57738,
+        "sha256": "ae6fc0a24179b0f2e1d9f5cab609d733fa52fa8eec603cc94198760bb429d532",
+        "width": 3166,
+        "height": 3370
+      },
+      "png": {
+        "file": "draft-save-lifecycle.png",
+        "bytes": 2397429,
+        "sha256": "d9c565ad850276c4dced271cdff1cd474ce6b3b3f623e499aad01796820e8019",
+        "width": 6332,
+        "height": 6740
+      },
+      "audience": "提交者 / 验收者",
+      "summary": "draft.tsx 的 draftReducer 与 useDraft.submit 定义 Source 设置面板（useBlockDraft）从读取、编辑、保存、等待 revision 到失败/冲突的相变；输入行本身的可编辑状态见 repository-row-edit。"
+    }
+  ]
+}

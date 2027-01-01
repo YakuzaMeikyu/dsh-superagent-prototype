@@ -1,0 +1,421 @@
+schema_version: 1
+acceptance:
+  kind: pr
+  id: github-repository-row-edit
+  title: "GitHub 监听仓库行保持可编辑并以 Enter 确认：面板状态机验收"
+  ref: "fix 50cb341（基线 3ce12c9）"
+machines:
+  - id: repository-row-edit
+    title: "GitHub 仓库行：加载/保存后保持可编辑，Enter 确认不提交表单"
+    audience: "提交者 / 验收者"
+    summary: "RowsField 对 editable 的文本 key 列始终渲染 Input；GitHub repositories 行声明 editable: true。输入/粘贴只写草稿，Enter 阻止外层 form 提交并 blur，Save 才 PUT 到服务端，失败/冲突保留草稿且行仍可编辑。"
+    direction: LR
+    initial: saved-editable
+    states:
+      - id: saved-editable
+        label: "已保存仓库行（可编辑输入框）"
+        note: "RowsField 的 editable = column.type === 'text' && column.editable === true；github.ts 的 repositories 首列 id 声明 editable: true，因此 savedKeys 命中的已保存仓库也渲染为 Input（settings-kit.tsx:187-208）。加载后与保存完成后都在此状态，draft phase=clean。"
+        tone: success
+      - id: editing-row
+        label: "行内编辑（草稿已修改）"
+        note: "输入/粘贴触发 onChange -> set -> RowsField onChange -> SourceCard draft.edit（source.tsx:29）；draftReducer edit 置 phase=editing 并写 sessionStorage。服务端配置不变，未发 PUT；测试在 Enter 前改两行后服务端仍是旧仓库。"
+        tone: warning
+      - id: enter-confirmed
+        label: "Enter 确认后（失焦、草稿未保存）"
+        note: "RowsField Input onKeyDown 在 key === 'Enter' 时 event.preventDefault() 再 currentTarget.blur()（settings-kit.tsx:207）；不调用 onChange、submit 或 PUT。输入框仍为可编辑 Input，draft 保持 editing。测试断言 defaultPrevented、请求数不变、服务端旧值。"
+        tone: info
+      - id: saving
+        label: "保存中（字段禁用）"
+        note: "点击保存或提交表单：source.tsx:31 的 onSubmit 调 draft.submit(event) 并 preventDefault，dispatch submit 后 phase=saving；Fields 的 fieldset disabled，输入框与按钮暂不可编辑；useBlockDraft 发 PUT settings/source:github（value、revision）。"
+        tone: info
+      - id: awaiting-revision
+        label: "已保存，等待 revision / 重启"
+        note: "PUT 成功后 dispatch saved 进 awaitingRevision，sent 保留提交值；value=sent.value，字段仍禁用。restarting=true 时 restart() 并显示 savedRestarting，否则 reload()。真实 Settings.save 对 repositories 变化返回 restarting=true（settings.ts:155）。"
+        tone: info
+      - id: refused
+        label: "保存被拒绝（草稿保留、可编辑）"
+        note: "非 409 保存失败：ApiError.issues 非空记 invalid，否则记 failed（含网络错误与 400 SetupError）。reducer 把 phase 从 saving 拉回 editing，draft 不清除，输入框仍可编辑并保留草稿值；SaveBar role=alert 显示原因。"
+        tone: danger
+      - id: conflict
+        label: "重读合并/冲突（草稿保留）"
+        note: "PUT 409 时 useDraft 先 await reload 再 dispatch refused rebasing（draft.tsx:145-146）；新 revision 触发 revisionArrived 用 merge3 合并。结果不等于 saved 时为 merged 或 conflict，phase=editing；草稿保留 mine 值且可编辑。"
+        tone: warning
+    transitions:
+      - from: saved-editable
+        to: editing-row
+        event: "在仓库输入框输入或粘贴"
+        guard: "输入值 !== 已保存值，draft 新建或更新"
+        action: "onChange -> set -> RowsField onChange -> draft.edit；只写草稿与 sessionStorage，不发 PUT"
+      - from: saved-editable
+        to: editing-row
+        event: "点击添加"
+        guard: "RowsField 追加空白行；id 为空"
+        action: "setOpen(true) 并 onChange([...rows, blank])；新行同样渲染可编辑 Input"
+      - from: saved-editable
+        to: saved-editable
+        event: "未修改时按 Enter"
+        guard: "draft phase=clean，输入框聚焦"
+        action: "preventDefault() 阻止表单隐式提交，再 blur()；无 onChange、无请求"
+      - from: editing-row
+        to: editing-row
+        event: "继续输入、粘贴或添加"
+        guard: "phase=editing，每次输入都更新草稿"
+        action: "draft.edit 更新对应行；sessionStorage 同步；服务端不变"
+      - from: editing-row
+        to: enter-confirmed
+        event: "在行输入框按 Enter"
+        guard: "keydown key === 'Enter'；不等待保存"
+        action: "preventDefault() + currentTarget.blur()；仅结束焦点编辑，不 submit、不 PUT"
+      - from: editing-row
+        to: saved-editable
+        event: "输入恢复为已保存值"
+        guard: "same(action.value, action.saved)"
+        action: "draftReducer edit 返回 clean；draft 移除，sessionStorage 清除"
+      - from: editing-row
+        to: saved-editable
+        event: "点击放弃"
+        guard: "dirty 且 !busy"
+        action: "SaveBar onDiscard -> draft.discard；phase=clean，行恢复已保存值"
+      - from: enter-confirmed
+        to: editing-row
+        event: "继续输入、粘贴或添加"
+        guard: "draft 仍存在，输入框仍可编辑"
+        action: "draft.edit 更新草稿；Enter 不清除、不保存草稿"
+      - from: enter-confirmed
+        to: saved-editable
+        event: "点击放弃"
+        guard: "dirty 且 !busy"
+        action: "draft.discard -> clean；行恢复已保存值"
+      - from: enter-confirmed
+        to: saving
+        event: "点击保存或提交表单"
+        guard: "draft 存在且 phase=editing"
+        action: "form submit -> draft.submit(event)；PUT settings/source:github；字段禁用"
+      - from: editing-row
+        to: saving
+        event: "点击保存或提交表单"
+        guard: "draft 存在且 phase=editing"
+        action: "form submit -> draft.submit(event)；PUT settings/source:github；字段禁用"
+      - from: saving
+        to: awaiting-revision
+        event: "PUT 成功且 restarting=true"
+        guard: "result.restarting 为真"
+        action: "dispatch saved；restart()；显示 savedRestarting；sent.value 显示但字段 disabled"
+      - from: saving
+        to: awaiting-revision
+        event: "PUT 成功且 restarting=false"
+        guard: "result.restarting 为假"
+        action: "dispatch saved；await reload()；显示 saved，等待新 revision"
+      - from: awaiting-revision
+        to: saved-editable
+        event: "收到 >= sent.revision 的 revision"
+        guard: "revisionArrived 的 revision >= sent.revision"
+        action: "reducer 返回 clean；draft/sent 清空；行以保存值渲染为可编辑 Input"
+      - from: awaiting-revision
+        to: awaiting-revision
+        event: "较旧 revision 或保存期间编辑/放弃"
+        guard: "revision < sent.revision，或 phase=saving/awaitingRevision"
+        action: "旧 revision 只更新 seen；edit/discard 被忽略；保持 sent.value 与 busy"
+      - from: saving
+        to: refused
+        event: "PUT 非 409 失败"
+        guard: "status !== 409；issues 非空为 invalid，否则 failed"
+        action: "dispatch refused；phase 回 editing；draft 保留，行可编辑"
+      - from: saving
+        to: refused
+        event: "PUT 409 后 reload 失败"
+        guard: "status === 409 且 reload() reject"
+        action: "dispatch refused failed；phase 回 editing；draft 保留"
+      - from: saving
+        to: conflict
+        event: "PUT 返回 409 且重读成功"
+        guard: "status === 409；merge3 结果 !== saved"
+        action: "dispatch refused rebasing；revisionArrived 合并；保留 merged/conflict 与草稿"
+      - from: saving
+        to: saved-editable
+        event: "PUT 409 重读后合并等于 saved"
+        guard: "merge3(draft.base, draft.value, saved) === saved"
+        action: "revisionArrived -> clean；draft 清空；行恢复新保存值"
+      - from: refused
+        to: refused
+        event: "保留错误继续编辑"
+        guard: "notice 为 invalid/failed，phase=editing"
+        action: "draft.edit 更新草稿并保留失败 notice；行仍可编辑"
+      - from: refused
+        to: saving
+        event: "修正后再次点击保存"
+        guard: "dirty 且 phase=editing"
+        action: "dispatch submit；重发 PUT，携带草稿 revision"
+      - from: refused
+        to: saved-editable
+        event: "点击放弃"
+        guard: "dirty 且 !busy"
+        action: "dispatch discard -> clean；草稿清空，行恢复已保存值"
+      - from: conflict
+        to: conflict
+        event: "保留合并结果继续编辑"
+        guard: "phase=editing；notice 为 merged 或 conflict"
+        action: "draft.edit 更新草稿；edit 清除 merged notice、保留 conflict notice"
+      - from: conflict
+        to: saving
+        event: "修正后再次保存"
+        guard: "dirty 且 phase=editing"
+        action: "dispatch submit；PUT 携带合并后的 draft.revision"
+      - from: conflict
+        to: saved-editable
+        event: "点击放弃"
+        guard: "dirty 且 !busy"
+        action: "dispatch discard -> clean；行恢复已保存值"
+    notes:
+      - "修复点：RowsField 仅在 column.type === 'text' && column.editable === true 时绕过 savedKeys/labels 的 span 分支；github.ts 的 repositories 唯一 id 列声明 editable: true，已保存仓库在加载后与保存后都保持为文本输入框。"
+      - "Enter 行为来自 settings-kit.tsx:207：preventDefault 阻止外层 form 隐式提交，blur 结束焦点编辑；tests/panel-source.spec.tsx:128-152 断言 defaultPrevented、零新增请求、服务端旧值、输入框保留草稿，点保存才写入新仓库。"
+      - "草稿/保存由 draft.tsx 的 useDraft 与 draftReducer 驱动：edit 只改 sessionStorage 草稿；submit 仅在 editing 且有 draft 时发 PUT；saving 与 awaitingRevision 期间 Fields 禁用并忽略 edit/discard。"
+      - "保存仓库列表会改 GithubAccountsSchema.repositories，Settings.save 在 setupChanged 时先 setup.checkAccounts 再写库并重启（settings.ts:147-170）；不可读/不可推送仓库以 400 拒绝，草稿保留。"
+      - "测试 fixture 的 PUT source 只有 cli 变化才返回 restarting=true，因此仓库改名用例走 reload 分支；真实服务端因 repositories 属于 SETUP_FIELDS 返回 restarting=true。两分支由 result.restarting 分流。"
+      - "本图只覆盖 GitHub repositories 的 rows 面板状态；不覆盖来源启用开关、policy 名单 rows（key 列不可编辑）与部署页。"
+  - id: draft-save-lifecycle
+    title: "草稿保存状态机：useDraft 的 clean/editing/saving/awaitingRevision 与拒绝/冲突"
+    audience: "提交者 / 验收者"
+    summary: "draft.tsx 的 draftReducer 与 useDraft.submit 定义 Source 设置面板（useBlockDraft）从读取、编辑、保存、等待 revision 到失败/冲突的相变；输入行本身的可编辑状态见 repository-row-edit。"
+    direction: LR
+    initial: load
+    states:
+      - id: load
+        label: "读取块配置"
+        note: "useDraft 初始化（draft.tsx:121-127）：read(key) 读取 sessionStorage 的 {base,value,revision}；无草稿为 clean，有草稿为 editing + notice restored；revision 存在时再 dispatch revisionArrived。key 为 dsh-superagent/draft/<masterId>/source:github。"
+        tone: neutral
+      - id: clean
+        label: "已保存（无草稿）"
+        note: "phase=clean、dirty=false、value=saved；无错误、非 busy 时 SaveBar 不渲染（draft.tsx:160-176）。"
+        tone: success
+      - id: editing
+        label: "草稿编辑中"
+        note: "phase=editing；draft={base,value,revision}，dirty=true；edit 在值不同于 saved 时建立/更新草稿并写 sessionStorage；SaveBar 显示保存与放弃。"
+        tone: warning
+      - id: saving
+        label: "保存中"
+        note: "submit 仅在 phase=editing 且有 draft 时继续；dispatch submit 使 phase=saving、busy=true，Fields disabled；PUT settings/:block 携带 value 与 draft.revision。saving 时 edit/discard/revisionArrived 被 reducer 忽略（draft.tsx:71、77、83）。"
+        tone: info
+      - id: awaiting
+        label: "等待新 revision"
+        note: "saved 仅在 saving 且有 draft 时生效：phase=awaitingRevision、sent={value,revision,restarting}；value=sent.value、dirty=true、busy=true；restarting 时 restart()，否则 reload()；SaveBar 显示 saved 或 savedRestarting。"
+        tone: info
+      - id: refused
+        label: "保存被拒绝（草稿保留）"
+        note: "非 409 失败：ApiError.issues 非空记 invalid(fields)，否则记 failed(error)。refused 把 saving 拉回 editing，draft 保留；SaveBar 以 role=alert 显示错误。tests/draft.spec.ts:80-88 与 panel-source.spec.tsx:248-256。"
+        tone: danger
+      - id: rebasing
+        label: "409 后重新读取"
+        note: "PUT 409 -> await reload() 成功后 dispatch refused {kind:'rebasing'}；phase 回 editing、draft 保留，SaveBar 显示 saveRebasing（draft.tsx:145-146）。"
+        tone: warning
+      - id: merged
+        label: "已合并远端修改"
+        note: "revisionArrived 在 revision 变化时用 merge3(draft.base,draft.value,saved)；无 paths 且结果不等于 saved -> phase=editing、notice merged，SaveBar 显示 saveMerged（tests/panel-eval.spec.tsx:24-47）。"
+        tone: info
+      - id: conflict
+        label: "合并冲突（草稿保留）"
+        note: "merge3 paths 非空 -> phase=editing、notice={kind:'conflict',revision,paths}；SaveBar 显示 saveConflict，draft 保留 mine 值；后续 edit 保留 conflict notice（FAILURES），保存成功才清除（tests/panel-prompts.spec.tsx:30-39）。"
+        tone: danger
+    transitions:
+      - from: load
+        to: clean
+        event: "初始化：无合法会话草稿"
+        guard: "read(key) 为空且无待合并 revision"
+        action: "phase=clean、seen=revision"
+      - from: load
+        to: editing
+        event: "初始化：恢复会话草稿"
+        guard: "read(key) 返回合法 stored；revision 未定义或等于 draft.revision"
+        action: "phase=editing、draft=stored、notice={kind:'restored'}"
+      - from: load
+        to: clean
+        event: "初始化：草稿合并等于 saved"
+        guard: "stored 存在且 revision 不同；merge3 结果 === saved"
+        action: "dispatch revisionArrived -> clean，draft 清除"
+      - from: load
+        to: merged
+        event: "初始化：草稿合并无冲突"
+        guard: "stored 存在；merge3 结果 !== saved 且 paths 为空"
+        action: "phase=editing、base=saved、notice merged"
+      - from: load
+        to: conflict
+        event: "初始化：草稿合并有冲突"
+        guard: "stored 存在；merge3 paths 非空"
+        action: "phase=editing、base=saved、notice conflict"
+      - from: clean
+        to: editing
+        event: "编辑为不同值"
+        guard: "same(value, saved) 为假"
+        action: "新建 draft {base:saved,value,revision}；phase=editing；写 sessionStorage"
+      - from: editing
+        to: editing
+        event: "继续编辑"
+        guard: "phase=editing，新值仍不等于 saved"
+        action: "draft.edit 更新 value；sessionStorage 同步"
+      - from: editing
+        to: editing
+        event: "sessionStorage 写入失败"
+        guard: "effect 中 setItem 抛错"
+        action: "dispatch refused {kind:'unstored'}；phase 仍 editing，draft 保留"
+      - from: editing
+        to: clean
+        event: "编辑回已保存值"
+        guard: "same(action.value, action.saved)"
+        action: "reducer edit 返回 clean；draft 移除"
+      - from: editing
+        to: clean
+        event: "点击放弃"
+        guard: "dirty 且 !busy"
+        action: "discard -> clean；sessionStorage 清除"
+      - from: editing
+        to: clean
+        event: "收到 revision 且合并等于 saved"
+        guard: "draft.revision !== revision；merge3 结果 === saved"
+        action: "revisionArrived -> clean，draft 清除"
+      - from: editing
+        to: merged
+        event: "收到更新的 saved revision（无冲突）"
+        guard: "draft.revision !== revision；merge3 结果 !== saved；paths 为空"
+        action: "phase=editing、base=saved、notice merged"
+      - from: editing
+        to: conflict
+        event: "收到更新的 saved revision（有冲突）"
+        guard: "draft.revision !== revision；paths 非空"
+        action: "phase=editing、base=saved、notice conflict；保留 mine"
+      - from: editing
+        to: saving
+        event: "提交保存"
+        guard: "phase=editing 且有 draft；event.preventDefault()"
+        action: "dispatch submit；PUT settings/source:github；字段禁用"
+      - from: saving
+        to: awaiting
+        event: "PUT 成功"
+        guard: "save resolve {revision, restarting}"
+        action: "dispatch saved；phase=awaitingRevision，sent 记录 value/revision/restarting"
+      - from: saving
+        to: refused
+        event: "PUT 非 409 失败"
+        guard: "ApiError 非 409；issues 为空或非空"
+        action: "notice failed 或 invalid；phase 回 editing；draft 保留"
+      - from: saving
+        to: rebasing
+        event: "PUT 409 且 reload 成功"
+        guard: "status === 409 且 reload resolve"
+        action: "refused rebasing；phase 回 editing；草稿保留待 revisionArrived"
+      - from: saving
+        to: refused
+        event: "PUT 409 且 reload 失败"
+        guard: "status === 409 且 reload reject"
+        action: "refused failed；phase 回 editing；draft 保留"
+      - from: saving
+        to: saving
+        event: "保存期间编辑/放弃/远端 revision"
+        guard: "phase=saving"
+        action: "reducer 忽略 action；UI 字段与按钮 disabled"
+      - from: awaiting
+        to: clean
+        event: "收到 >= sent.revision 的 revision"
+        guard: "revisionArrived revision >= sent.revision"
+        action: "phase=clean、seen=revision；draft/sent 清空；SaveBar 关闭"
+      - from: awaiting
+        to: awaiting
+        event: "收到较旧 revision"
+        guard: "revision < sent.revision"
+        action: "只更新 seen；保持 awaiting 与 sent.value"
+      - from: awaiting
+        to: awaiting
+        event: "等待期间编辑或放弃"
+        guard: "phase=awaitingRevision"
+        action: "reducer 忽略；busy 保持，字段禁用"
+      - from: awaiting
+        to: awaiting
+        event: "保存后 reload 失败（restarting=false）"
+        guard: "reload() reject"
+        action: "dispatch refused failed；phase 保持 awaitingRevision；SaveBar 显示 error"
+      - from: rebasing
+        to: merged
+        event: "reload 后新 revision（无冲突）"
+        guard: "revision > draft.revision；merge3 结果 !== saved；paths 为空"
+        action: "revisionArrived：phase=editing、base=saved、notice merged"
+      - from: rebasing
+        to: conflict
+        event: "reload 后新 revision（有冲突）"
+        guard: "revision > draft.revision；paths 非空"
+        action: "revisionArrived：phase=editing、base=saved、notice conflict"
+      - from: rebasing
+        to: clean
+        event: "reload 后合并等于 saved"
+        guard: "merge3 结果 === saved"
+        action: "revisionArrived -> clean，draft 清除"
+      - from: rebasing
+        to: editing
+        event: "保留 rebasing 提示继续编辑"
+        guard: "phase=editing；notice rebasing 不在 FAILURES"
+        action: "draft.edit 更新草稿并清除 rebasing notice"
+      - from: rebasing
+        to: saving
+        event: "重读后直接再次保存"
+        guard: "dirty 且 phase=editing"
+        action: "dispatch submit；PUT 携带草稿 revision"
+      - from: rebasing
+        to: clean
+        event: "点击放弃"
+        guard: "dirty 且 !busy"
+        action: "discard -> clean；草稿清除"
+      - from: refused
+        to: refused
+        event: "保留错误继续编辑"
+        guard: "notice invalid/failed；FAILURES 命中"
+        action: "draft.edit 保留 notice；phase 仍 editing；行可编辑"
+      - from: refused
+        to: saving
+        event: "修正后再次保存"
+        guard: "dirty 且 phase=editing"
+        action: "dispatch submit；重新 PUT"
+      - from: refused
+        to: clean
+        event: "点击放弃"
+        guard: "dirty 且 !busy"
+        action: "discard -> clean"
+      - from: merged
+        to: editing
+        event: "继续编辑"
+        guard: "notice merged（不在 FAILURES）"
+        action: "draft.edit 清除 merged notice；phase=editing"
+      - from: merged
+        to: saving
+        event: "直接再次保存"
+        guard: "dirty 且 phase=editing"
+        action: "dispatch submit；PUT 合并后的草稿"
+      - from: merged
+        to: clean
+        event: "点击放弃"
+        guard: "dirty 且 !busy"
+        action: "discard -> clean"
+      - from: merged
+        to: clean
+        event: "编辑回已保存值"
+        guard: "same(value, saved)"
+        action: "edit 返回 clean；draft 移除"
+      - from: conflict
+        to: conflict
+        event: "保留冲突继续编辑"
+        guard: "notice conflict；FAILURES 命中"
+        action: "draft.edit 保留 conflict notice；phase 仍 editing"
+      - from: conflict
+        to: saving
+        event: "修正后再次保存"
+        guard: "dirty 且 phase=editing"
+        action: "dispatch submit；PUT 携带合并并修订后的 revision"
+      - from: conflict
+        to: clean
+        event: "点击放弃"
+        guard: "dirty 且 !busy"
+        action: "discard -> clean"
+    notes:
+      - "draftReducer 的四个 phase 对应界面：clean 隐藏保存条；editing 显示保存/放弃；saving 与 awaitingRevision 禁用字段并忽略编辑、放弃与远端 revision（draft.tsx:67-94）。"
+      - "保存仅在 phase=editing 且 draft 存在时发请求：submit(event) 先 preventDefault，再 dispatch submit 与 PUT settings/:block；成功 dispatch saved，失败 catch 分流 409 与 invalid/failed（draft.tsx:135-153）。"
+      - "409 处理是先 reload 再 refused rebasing；reload 带来的新 revision 在非 saving 时触发 revisionArrived，用 merge3 将 draft.base/draft.value/saved 三方合并并记录 paths（draft.tsx:82-91、145-146）。"
+      - "edit 遇到失败 notice（invalid/failed/conflict 等 FAILURES）会保留错误；merged/restored 等非失败 notice 会在下一次 edit 清除（draft.tsx:70-75）。"
+      - "sessionStorage 保存失败 dispatch refused unstored，phase 不变；tests/draft.spec.ts:101-106 断言草稿仍 editing 且保存条给出 draftFailed。"
+      - "测试与代码对照：tests/draft.spec.ts:54-99 覆盖保存、等待 revision、旧 revision、拒绝与合并/冲突；panel-eval.spec.tsx:24-47 覆盖 saveMerged；panel-prompts.spec.tsx:30-39 覆盖冲突保留后重试保存。"
