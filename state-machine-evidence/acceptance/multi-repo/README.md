@@ -43,19 +43,19 @@ PNG/SVG/HTML 由 render 生成，不入 git；PR 审核请查看 PR 描述/评�
 
 ## PR 附件链接
 
-- PR：PENDING_PR
-- `repository-setup.png`：PENDING_repository-setup_png
-- `repository-setup.svg`：PENDING_repository-setup_svg
-- `trigger-routing.png`：PENDING_trigger-routing_png
-- `trigger-routing.svg`：PENDING_trigger-routing_svg
-- `thread-keys.png`：PENDING_thread-keys_png
-- `thread-keys.svg`：PENDING_thread-keys_svg
-- `poll-round.png`：PENDING_poll-round_png
-- `poll-round.svg`：PENDING_poll-round_svg
-- `migration-12.png`：PENDING_migration-12_png
-- `migration-12.svg`：PENDING_migration-12_svg
-- `pull-claim.png`：PENDING_pull-claim_png
-- `pull-claim.svg`：PENDING_pull-claim_svg
+- PR：https://github.com/YakuzaMeikyu/dsh-superagent-prototype/pull/22
+- `repository-setup.png`：https://github.com/user-attachments/assets/2f7a796e-4592-4d45-9ef9-d6ef643944c9
+- `repository-setup.svg`：https://github.com/user-attachments/assets/4487a506-3c60-4cee-80f5-7d98dcfb9ac6
+- `trigger-routing.png`：https://github.com/user-attachments/assets/863d512e-78e6-4995-81c2-31afde3688b4
+- `trigger-routing.svg`：https://github.com/user-attachments/assets/f1ac7e7f-3cff-4a8b-9d14-544c4d57d7ba
+- `thread-keys.png`：https://github.com/user-attachments/assets/3396fd5c-5c84-4178-871a-e8810623fd49
+- `thread-keys.svg`：https://github.com/user-attachments/assets/9c45fffc-424b-44a8-be05-7633c02df817
+- `poll-round.png`：https://github.com/user-attachments/assets/62335eee-a90b-4c12-93e2-fa4747aed9aa
+- `poll-round.svg`：https://github.com/user-attachments/assets/0b565153-0315-4232-a5de-211e0f1fe20b
+- `migration-12.png`：https://github.com/user-attachments/assets/fce09e79-5c6d-42fc-9244-1ab17a2d1d51
+- `migration-12.svg`：https://github.com/user-attachments/assets/54d68448-9982-48ca-9d0e-6a98b5d00f94
+- `pull-claim.png`：https://github.com/user-attachments/assets/07dcf242-0c03-4969-a93e-04648d5751be
+- `pull-claim.svg`：https://github.com/user-attachments/assets/7a563257-f6e1-4171-83cd-e9e9f18e3564
 
 ## 限制
 

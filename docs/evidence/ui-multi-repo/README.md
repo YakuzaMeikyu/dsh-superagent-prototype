@@ -19,10 +19,10 @@
 
 | 文件 | 尺寸 | Bytes | SHA-256 | PR 附件 |
 | --- | --- | --- | --- | --- |
-| `before-github-settings.png` | 1440 × 1000 | 80880 | `d73b689668e4fcbec17e3ada7cf4b4a3640a8e7c1839bbde3fb7f019c497c5fd` | PENDING_UI_before |
-| `after-github-settings.png` | 1440 × 1000 | 84180 | `e1117460cf123a0bd8d897768d0f94494217b47e1459ae8dfcec698988d113b0` | PENDING_UI_after |
+| `before-github-settings.png` | 1440 × 1000 | 80880 | `d73b689668e4fcbec17e3ada7cf4b4a3640a8e7c1839bbde3fb7f019c497c5fd` | https://github.com/user-attachments/assets/a7868a0b-31f6-4b0c-bd33-0114712526a8 |
+| `after-github-settings.png` | 1440 × 1000 | 84180 | `e1117460cf123a0bd8d897768d0f94494217b47e1459ae8dfcec698988d113b0` | https://github.com/user-attachments/assets/d7bbfd70-3b88-49fa-b2da-325d8ed09967 |
 
-截图不提交进 git，通过 PR 附件保存；本地副本位于工单工作目录 `.task/ui-evidence/capture/`。PR：PENDING_PR。
+截图不提交进 git，通过 PR 附件保存；本地副本位于工单工作目录 `.task/ui-evidence/capture/`。PR：https://github.com/YakuzaMeikyu/dsh-superagent-prototype/pull/22。
 
 ## 限制
 
