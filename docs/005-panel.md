@@ -35,11 +35,11 @@ Ticket rows and pages show the tokens its Executor and subagent Sessions consume
 
 ## Settings groups
 
-- **Sources:** one card per Source with its switch, fields and verified account facts. GitHub also offers receive-all switches for new Issues, pull requests, comments and default-branch CI. Polling and read limits are under Advanced.
+- **Sources:** one card per Source with its switch, fields and verified account facts. The GitHub card lists the repositories it watches as `owner/name` rows, and offers receive-all switches for new Issues, pull requests, comments and default-branch CI in those repositories. Polling and read limits are under Advanced.
 - **Eval:** the Policy version and rules, followed by **On each Source** and the Eval settings. Each Source tab contains its allowed list, membership sync, admission table and bot list. Sync runs at startup and on **Sync now**. The admission table distinguishes receiving scope, sender membership and whether the message addresses the agent. Eval settings select the accept mode, timeout and assessment model.
 - **Execution:** the intake schedule and the Executor settings. The intake schedule switches between always taking work and scheduled weekly windows, each with weekday toggles, an All day toggle or start and end times in an IANA timezone; an end earlier than a start crosses midnight, and scheduled mode requires at least one window. Holiday dates, either extra YYYY-MM-DD dates or Chinese public holidays synced from holiday-cn when automatic holidays are on, follow the holiday rule (closed all day or open all day) and are shown with the sync status, source and refresh action. Outside the windows processing pauses like Pause processing, so Sources keep recording Triggers and the backlog starts in the next window; a person's pause still applies on top. Executor settings cover the worker model, concurrency, directory root, prepare command and blocked commands. Clicking an available variable inserts it into the prepare command.
 - **Pricing:** the currency symbol (¥, CNY) and, per provider/model route, off-peak and peak prices per million tokens, used to estimate Ticket costs from provider-reported usage. Defaults are DeepSeek's official CNY list prices for the official DeepSeek Flash and V4 Pro routes, with peak hours in Beijing time on weekdays 09:00-12:00 and 14:00-18:00 excluding Chinese public holidays (2026-2027 snapshot) and off-peak the rest of the time; an empty peak rate falls back to the off-peak rate. Edit the rates to match your bill.
-- **Alerts:** whether to send a throughput-drop notice, the `tokens/s` threshold, the shortest decode window, consecutive low steps, cooldown minutes, and the Channel the notice goes to. A Channel that declares notice fields, such as GitHub's target Issue or PR number, shows those fields; others take a raw address as JSON.
+- **Alerts:** whether to send a throughput-drop notice, the `tokens/s` threshold, the shortest decode window, consecutive low steps, cooldown minutes, and the Channel the notice goes to. A Channel that declares notice fields, such as GitHub's target repository and Issue or PR number, shows those fields; others take a raw address as JSON.
 - **Prompts:** **Edit** changes team sections, built-in parts and skills. **Full prompt** shows the assembled text and compares it with saved text or defaults. **History** lists versions. Edited built-in parts are marked changed and can be reset; templates list their required placeholders.
 
   An upgrade that changes an overridden default marks it **Default updated** (默认内容已更新). The panel compares the old and new defaults above the team's text. If the old default was not recorded, it compares the team's text with the new default instead. Choose **Keep my text** or **Use the new default**. Overrides for removed parts are listed below the tab bar and dropped on the next save.
@@ -49,7 +49,7 @@ Ticket rows and pages show the tokens its Executor and subagent Sessions consume
 
 The header search finds Triggers by text, id, Feishu message id or a stored link, such as a GitHub comment URL. A Feishu link missing from the original message becomes searchable only after the host reads it during the current process lifetime.
 
-Search also finds Threads by references such as `#12` or a GitHub URL, and Tickets by title or a matching Thread.
+Search also finds Threads by references such as `#12` (among the watched repositories) or a repository-qualified GitHub URL, and Tickets by title or a matching Thread.
 
 ## Principles
 

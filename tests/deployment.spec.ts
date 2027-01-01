@@ -55,27 +55,33 @@ describe('configuration schema', () => {
 
 describe('setup', () => {
   it('reads the repository from the GitHub Source and the accounts from their CLIs, skipping the worker shims', async () => {
-    const deployment = await resolveDeployment(machine(), { repository: 'acme/widgets', cli: 'gh' }, probe, path)
-    expect(deployment).toMatchObject({ repository: 'acme/widgets', github: { cli: join(dir, 'bin', 'gh'), login: 'Agent-Bot', noreply: '7+Agent-Bot@users.noreply.github.com' } })
+    const deployment = await resolveDeployment(machine(), { repositories: [{ id: 'acme/widgets' }], cli: 'gh' }, probe, path)
+    expect(deployment).toMatchObject({ repositories: ['acme/widgets'], github: { cli: join(dir, 'bin', 'gh'), login: 'Agent-Bot', noreply: '7+Agent-Bot@users.noreply.github.com' } })
     expect(deployment.github).toEqual({ cli: join(dir, 'bin', 'gh'), login: 'Agent-Bot', noreply: '7+Agent-Bot@users.noreply.github.com' })
     expect(deployment).not.toHaveProperty('feishu')
-    expect((await resolveDeployment(machine(), { repository: 'acme/gadgets', cli: 'gh' }, probe, path)).repository).toBe('acme/widgets')
+    expect((await resolveDeployment(machine(), { repositories: [{ id: 'acme/gadgets' }], cli: 'gh' }, probe, path)).repositories).toEqual(['acme/widgets'])
+  })
+  it('resolves every watched repository and keeps the first as the default', async () => {
+    const both = program(join(dir, 'bin', 'gh-both'), `case "$*" in\n  "api user") echo '{"login":"Agent-Bot","id":7}' ;;\n  "api repos/acme/widgets --jq {name: .full_name, push: .permissions.push}") echo '{"name":"Acme/Widgets","push":true}' ;;\n  "api repos/acme/gadgets --jq {name: .full_name, push: .permissions.push}") echo '{"name":"acme/gadgets","push":true}' ;;\n  *) echo 'HTTP 404' >&2; exit 1 ;;\nesac`)
+    const deployment = await resolveDeployment(machine(), { repositories: [{ id: 'acme/widgets' }, { id: 'acme/gadgets' }, { id: 'ACME/WIDGETS' }], cli: both }, probe, path)
+    expect(deployment.repositories).toEqual(['Acme/Widgets', 'acme/gadgets'])
   })
   it('names what setup needs and where it is set', async () => {
     const needs = (place: string, code: string, values: Record<string, unknown>, github: unknown) =>
       expect(resolveDeployment(machine(), github, probe, path)).rejects.toEqual(setupError(place, code, values))
-    const repository = 'acme/widgets'
+    const repo = { repositories: [{ id: 'acme/widgets' }] }
     await needs('github', 'repositoryUnset', {}, { cli: 'gh' })
-    await needs('github', 'agentCliUnset', {}, { repository })
-    await needs('github', 'agentCliMissing', { output: `${join(dir, 'missing')} is not an executable file` }, { repository, cli: join(dir, 'missing') })
-    await needs('github', 'agentCliMissing', { output: 'bin/gh must be a command name or an absolute path' }, { repository, cli: 'bin/gh' })
-    await needs('github', 'agentCliSignedOut', {}, { repository, cli: program(join(dir, 'bin', 'gh-broken'), 'exit 1') })
-    await needs('github', 'repositoryReadOnly', { account: 'Agent-Bot', repository: 'acme/widgets' }, { repository, cli: gh(join(dir, 'bin', 'gh-reader'), 'Agent-Bot', false) })
+    await needs('github', 'repositoryUnset', {}, { repositories: [], cli: 'gh' })
+    await needs('github', 'agentCliUnset', {}, repo)
+    await needs('github', 'agentCliMissing', { output: `${join(dir, 'missing')} is not an executable file` }, { ...repo, cli: join(dir, 'missing') })
+    await needs('github', 'agentCliMissing', { output: 'bin/gh must be a command name or an absolute path' }, { ...repo, cli: 'bin/gh' })
+    await needs('github', 'agentCliSignedOut', {}, { ...repo, cli: program(join(dir, 'bin', 'gh-broken'), 'exit 1') })
+    await needs('github', 'repositoryReadOnly', { account: 'Agent-Bot', repository: 'acme/widgets' }, { ...repo, cli: gh(join(dir, 'bin', 'gh-reader'), 'Agent-Bot', false) })
     const unreadable = program(join(dir, 'bin', 'gh-outsider'),
       `case "$*" in\n  "api user") echo '{"login":"Agent-Bot","id":7}' ;;\n  *) echo 'HTTP 404' >&2; exit 1 ;;\nesac`)
     const output = expect.stringContaining('HTTP 404') as unknown
-    await needs('github', 'repositoryUnreadable', { account: 'Agent-Bot', repository: 'acme/widgets', output }, { repository, cli: unreadable })
-    await needs('github', 'agentCliNoAccount', {}, { repository, cli: program(join(dir, 'bin', 'gh-anonymous'), `echo '{}'`) })
+    await needs('github', 'repositoryUnreadable', { account: 'Agent-Bot', repository: 'acme/widgets', output }, { ...repo, cli: unreadable })
+    await needs('github', 'agentCliNoAccount', {}, { ...repo, cli: program(join(dir, 'bin', 'gh-anonymous'), `echo '{}'`) })
     expect(() => executable('nothing-here', join(dir, 'bin'))).toThrow('nothing-here is not an executable file on PATH')
   })
   it('reads the Feishu bot from a bot-only lark-cli, or finds none when the Feishu Source names no CLI', async () => {

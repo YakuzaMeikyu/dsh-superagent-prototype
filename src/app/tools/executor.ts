@@ -1,7 +1,9 @@
 import { z } from 'zod'
 import { liveTicket, type EngineForExecutor, type Ticket } from '../../core/index.ts'
 import { IM_WORDS } from '../../infra/text.ts'
-import { claimPull, readPull } from '../../sources/github-pull.ts'
+import { CliError } from '../../infra/commands.ts'
+import { claimPull, pullRefusal, pullsOf, readPull, type Pull } from '../../sources/github-pull.ts'
+import { triggerRepository } from '../../sources/github-trigger.ts'
 import type { SourceContext } from '../../sources/host.ts'
 import { readResource, type ResourceHost } from '../resources.ts'
 import type { Store } from '../store.ts'
@@ -18,6 +20,23 @@ export interface ExecutorToolsHost {
   sendReplies(): Promise<void>
 }
 
+async function reportedPull(ctx: SourceContext, ticketId: string, number: number, signal?: AbortSignal): Promise<{ repository: string; pull: Pull }> {
+  const ticket = ctx.tickets.get(ticketId)
+  const origin = ticket ? ctx.triggers.get(ticket.origin.triggerId) : undefined
+  const originRepository = triggerRepository(origin, ctx.deployment.repositories)
+  const repositories = originRepository ? [originRepository]
+    : [...new Set([...pullsOf(ticket ?? { follows: [] }, true).map(ref => ref.repository), ...ctx.deployment.repositories])]
+  const readable: { repository: string; pull: Pull }[] = []
+  for (const repository of repositories) {
+    try { readable.push({ repository, pull: await readPull(ctx, repository, number, signal) }) }
+    catch (error) {
+      if (error instanceof CliError && (error.code === 404 || error.code === 410)) continue
+      throw error
+    }
+  }
+  if (!readable.length) throw new Error(`No pull request #${number} was found in the watched repositories; omit pr_number when no PR exists`)
+  return readable.find(item => !pullRefusal(ctx, ticketId, item.repository, item.pull)) ?? readable[0]!
+}
 export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
   const ticketId = ticket.id
   return [
@@ -40,7 +59,7 @@ export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
       name: 'orchestrator_thread_unrelated',
       description: 'Stop following an attached thread that is not about this ticket, as the work section says; its own threads cannot be dropped.',
       schema: z.object({
-        thread: z.string().min(1).describe('The thread key, which trigger/<id> of one of its messages shows as thread, such as feishu:<chat>:<root> or github:<number>.'),
+        thread: z.string().min(1).describe('The thread key, which trigger/<id> of one of its messages shows as thread, such as feishu:<chat>:<root> or github:<owner>/<repo>:<number>.'),
         reason: z.string().trim().min(1).max(300).describe('One sentence on why the thread is not about this ticket.'),
       }).strict(),
       execute: async args => { host.engine.markUnrelated(ticketId, args.thread, args.reason); return { removed: true, thread: args.thread } },
@@ -49,12 +68,12 @@ export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
       name: 'orchestrator_thread_follow',
       description: 'Follow a related thread, such as an Issue or another PR, for context only.',
       schema: z.object({
-        thread: z.string().describe('Thread key, such as github:<number>.'),
+        thread: z.string().describe('Thread key, such as github:<owner>/<repo>:<number>.'),
         reason: z.string().trim().min(1).max(300).describe('How it relates, in one sentence.'),
       }).strict(),
       execute: async args => host.store.atomic(() => {
         const at = args.thread.indexOf(':')
-        if (at < 1 || at === args.thread.length - 1) throw new Error('A thread key is <source>:<id>, such as github:<number>')
+        if (at < 1 || at === args.thread.length - 1) throw new Error('A thread key is <source>:<id>, such as github:<owner>/<repo>:<number>')
         const followed = host.engine.followForContext(ticketId, { source: args.thread.slice(0, at), id: args.thread.slice(at + 1) })
         if (followed) host.sessions.notify(...threadFollowedNotice(ticketId, args.thread, args.reason))
         return { followed, thread: args.thread }
@@ -83,9 +102,9 @@ export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
       execute: async (args, signal) => {
         const current = host.store.tickets.get(ticketId)
         if (!current || !liveTicket(current)) throw new Error('Ticket ended (PR was closed or work finished); do not resume it')
-        const pull = args.pr_number != null ? await readPull(host.github, args.pr_number, signal) : undefined
+        const pull = args.pr_number != null ? await reportedPull(host.github, ticketId, args.pr_number, signal) : undefined
         return host.store.atomic(() => {
-          const refused = pull && claimPull(host.github, ticketId, pull)
+          const refused = pull && claimPull(host.github, ticketId, pull.repository, pull.pull)
           if (refused) throw new Error(refused)
           const report = { state: args.state, summary: args.summary, ...(args.human_action !== undefined ? { question: args.human_action } : {}),
             ...(args.question_for_trigger_id ? { askedBy: args.question_for_trigger_id } : {}),

@@ -27,7 +27,7 @@ export interface SourcePolicyPart<P extends Record<string, unknown>> {
   sync?: { label: Localized; ready(part: P): boolean; run(host: SourceHost, part: P, signal: AbortSignal): Promise<P> }
 }
 export interface ChannelLink { url: string; label: Localized; triggerId?: string }
-export type ChannelLinks = Partial<Pick<Deployment, 'repository' | 'feishu'>>
+export type ChannelLinks = Partial<Pick<Deployment, 'feishu'>> & { repository?: string }
 export interface ChannelNoticeTarget<C> {
   fields: FieldSpec[]
   check?(address: Record<string, string>, config: C): string | undefined
@@ -70,7 +70,7 @@ export interface SourceKind<C extends Record<string, unknown> = Record<string, u
   scope?(input: { meta: Record<string, unknown> }, config: C): ScopeResult
   channel?: SourceChannel<C>
   threadContext?: ThreadContext<C>
-  find?(query: string): { threads: string[]; terms: string[] }
+  find?(query: string, config: C): { threads: string[]; terms: string[] }
   repliesTo?(trigger: Trigger): string | undefined
   policy?: SourcePolicyPart<Record<string, unknown> & { allowed: { id: string; name?: string }[] }>
   refreshLabels?(host: SourceHost, signal?: AbortSignal): Promise<Record<string, string>>

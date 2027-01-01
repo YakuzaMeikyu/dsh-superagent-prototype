@@ -3,6 +3,7 @@ import { basename } from 'node:path'
 import { promisify } from 'node:util'
 import { z } from 'zod'
 import type { Deployment } from '../deployment.ts'
+import { sameName } from './text.ts'
 
 const exec = promisify(execFile)
 const TIMEOUT_MS = 90_000
@@ -85,10 +86,28 @@ function membership(error: unknown): unknown {
   return new CliError(hint, error.code, error.exitCode)
 }
 export class Commands {
-  constructor(private readonly resolved: () => Deployment, private readonly environment: Record<string, string | undefined>, private readonly signal: AbortSignal) {}
+  constructor(private readonly resolved: () => Deployment, private readonly environment: Record<string, string | undefined>, private readonly signal: AbortSignal,
+    private readonly selected?: string) {}
   get deployment(): Deployment { return this.resolved() }
-  get repository(): string { return this.deployment.repository }
-  withSignal(signal?: AbortSignal): Commands { return signal ? new Commands(this.resolved, this.environment, AbortSignal.any([this.signal, signal])) : this }
+  get repository(): string {
+    if (this.selected) return this.selected
+    const first = this.deployment.repositories[0]
+    if (!first) throw new Error('The GitHub Source lists no repository')
+    return first
+  }
+  forRepository(repository: string): Commands {
+    const match = this.deployment.repositories.find(item => sameName(item, repository))
+    if (!match) throw new Error(`GitHub repository is not configured: ${repository}`)
+    return this.derive({ selected: match })
+  }
+  withSignal(signal?: AbortSignal): Commands {
+    return signal ? this.derive({ signal: AbortSignal.any([this.signal, signal]) }) : this
+  }
+  private derive(overrides: { selected?: string; signal?: AbortSignal }): Commands {
+    const view = Object.create(this) as Commands
+    for (const [name, value] of Object.entries(overrides)) Object.defineProperty(view, name, { value, enumerable: false, writable: true, configurable: true })
+    return view
+  }
   async run(program: string, args: string[], cwd?: string): Promise<string> {
     try {
       const { stdout } = await exec(program, args, { cwd, signal: this.signal, timeout: TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024,
@@ -131,7 +150,7 @@ export class Commands {
   }
   private path(path: string): string {
     const outside = /^\/|^[a-z]+:|(^|\/)\.\.?(\/|\?|$)/i.test(path)
-    if (outside) throw new Error('GitHub calls are restricted to the configured repository')
+    if (outside) throw new Error('GitHub calls are restricted to the configured repositories')
     return path ? `repos/${this.repository}/${path}` : `repos/${this.repository}`
   }
   async lark<T>(args: string[], cwd?: string): Promise<T> {
