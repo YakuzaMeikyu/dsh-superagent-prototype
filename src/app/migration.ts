@@ -1,7 +1,7 @@
 import { basename } from 'node:path'
 import { z } from 'zod'
 import { isoTime, said, type AcceptMode, type AdmissionCell, type ChannelRef, type Decision, type Execution, type Follow, type MandateBasis,
-  type Reason, type Thread, type Ticket, type TicketInput, type TriggerDisposition } from '../core/index.ts'
+  type Reason, type Thread, type Ticket, type TicketInput, type Trigger, type TriggerDisposition } from '../core/index.ts'
 import { feishuChatLink } from '../sources/feishu-channel.ts'
 import { POLL_HORIZON_MS } from '../sources/poll.ts'
 import { SettingsSchema, policyVersion, type SettingsOrigin } from '../policy.ts'
@@ -12,8 +12,9 @@ import { promptsNotice, settingsNotice, subscriptionNotice } from './notices.ts'
 import type { SettingsVersion, Store } from './store.ts'
 import { Versions } from './versions.ts'
 import { KV, type Key } from '../kv.ts'
+import { githubCiThreadId, githubCiThreadKey, githubThreadId, githubThreadKey, parseGithubThreadId, SOURCE } from '../sources/github-trigger.ts'
 
-export const SCHEMA_VERSION = 11
+export const SCHEMA_VERSION = 12
 export const OLDEST_SCHEMA = 10
 export const tooOld = (version: number): string =>
   `Orchestrator database schema ${version} predates schema ${OLDEST_SCHEMA}, which this version cannot migrate; start with a new state directory`
@@ -75,6 +76,161 @@ export function migrateTo11(store: Store): void {
   step('the reasons', () => { reasonsAsCodes(store) })
   step('the Triggers\' times', () => { triggerTimes(store) })
 }
+
+export function githubConfigOf(config: unknown): unknown {
+  if (!isObject(config) || !('repository' in config) || Array.isArray(config.repositories)) return config
+  const { repository, ...rest } = config
+  const id = typeof repository === 'string' ? repository.trim() : ''
+  return { ...rest, repositories: id ? [{ id }] : [] }
+}
+function migrateSettingsForRepositories(store: Store): string | undefined {
+  for (const name of store.keys('settings-version:')) {
+    const version = store.get<{ settings?: unknown }>(name as Key<{ settings?: unknown }>)
+    if (!version || !isObject(version.settings)) continue
+    const settings = version.settings as Stored
+    const sources = isObject(settings.sources) ? settings.sources : undefined
+    const github = sources && isObject(sources.github) ? sources.github : undefined
+    if (!github || !('config' in github)) continue
+    const config = githubConfigOf(github.config)
+    if (config === github.config) continue
+    step(`settings version ${name}`, () => {
+      store.set(name as Key<{ settings?: unknown }>, { ...version, settings: { ...settings, sources: { ...sources, github: { ...github, config } } } })
+    })
+  }
+  const settings = store.settings()
+  const github = settings.sources.github as { config?: unknown } | undefined
+  const config = isObject(github?.config) ? github.config : {}
+  const entries = Array.isArray(config.repositories) ? config.repositories as unknown[] : []
+  const first = entries.find(entry => isObject(entry) && typeof entry.id === 'string' && entry.id.trim() !== '') as { id: string } | undefined
+  return first?.id.trim()
+}
+export function migrateTo12(store: Store): void {
+  const repository = step('the settings repositories', () => migrateSettingsForRepositories(store))
+  if (!repository) return
+  const rewriteThreadKey = (thread: string): string => {
+    if (!thread.startsWith(`${SOURCE}:`)) return thread
+    const id = thread.slice(SOURCE.length + 1)
+    if (parseGithubThreadId(id)) return thread
+    if (/^\d+$/.test(id)) return githubThreadKey(repository, Number(id))
+    if (id.startsWith('ci:') && id.length > 3) return githubCiThreadKey(repository, id.slice(3))
+    return thread
+  }
+  const rewriteThreadId = (id: string): string => {
+    if (parseGithubThreadId(id)) return id
+    if (/^\d+$/.test(id)) return githubThreadId(repository, Number(id))
+    if (id.startsWith('ci:') && id.length > 3) return githubCiThreadId(repository, id.slice(3))
+    return id
+  }
+  step('the GitHub Threads', () => {
+    for (const thread of store.threads.list()) {
+      const key = rewriteThreadKey(thread.key)
+      const github = thread.ref.source === SOURCE
+      const ref = github ? { ...thread.ref, id: rewriteThreadId(thread.ref.id) } : thread.ref
+      const correlated = (thread.correlated ?? []).map(rewriteThreadKey)
+      const evaluating = thread.evaluating ? { ...thread.evaluating, threadKey: rewriteThreadKey(thread.evaluating.threadKey) } : undefined
+      const usedRepository = github ? parseGithubThreadId(ref.id)?.repository ?? repository : undefined
+      const meta = github ? { ...thread.meta, ...(typeof thread.meta.repository === 'string' ? {} : { repository: usedRepository }) } : thread.meta
+      if (key === thread.key && ref.id === thread.ref.id && correlated.every((item, index) => item === thread.correlated[index])
+        && evaluating?.threadKey === thread.evaluating?.threadKey && meta === thread.meta) continue
+      store.db.prepare('DELETE FROM thread WHERE key=?').run(thread.key)
+      store.threads.save({ ...thread, key, ref, correlated, ...(evaluating ? { evaluating } : {}), meta })
+    }
+  })
+  step('the GitHub Triggers', () => {
+    for (const row of store.db.prepare('SELECT id, value FROM trigger').all()) {
+      const trigger = JSON.parse(String(row.value)) as Trigger
+      let changed = false
+      const threads = trigger.threads.map(ref => {
+        if (ref.source !== SOURCE) return ref
+        const id = rewriteThreadId(ref.id)
+        if (id === ref.id) return ref
+        changed = true
+        return { ...ref, id }
+      })
+      let channel = trigger.channel
+      if (channel?.source === SOURCE) {
+        const thread = rewriteThreadKey(channel.thread)
+        const address = typeof channel.address.repository === 'string' ? channel.address : { ...channel.address, repository }
+        if (thread !== channel.thread || address !== channel.address) {
+          changed = true
+          channel = { ...channel, thread, address }
+        }
+      }
+      let meta = trigger.meta
+      if (trigger.source === SOURCE && typeof meta.repository !== 'string') {
+        changed = true
+        meta = { ...meta, repository }
+      }
+      if (changed) store.triggers.save({ ...trigger, threads, ...(channel ? { channel } : {}), meta })
+    }
+  })
+  step('the GitHub Decisions', () => {
+    for (const row of store.db.prepare('SELECT id, value FROM decision').all()) {
+      const decision = JSON.parse(String(row.value)) as Decision
+      const threadKeyValue = rewriteThreadKey(decision.threadKey)
+      if (threadKeyValue !== decision.threadKey) store.decisions.save({ ...decision, threadKey: threadKeyValue })
+    }
+  })
+  step('the GitHub Tickets', () => {
+    for (const ticket of store.tickets.list()) {
+      let changed = false
+      const follows = ticket.follows?.map(item => {
+        const thread = rewriteThreadKey(item.thread)
+        if (thread === item.thread) return item
+        changed = true
+        return { ...item, thread }
+      })
+      const channels = ticket.channels.map(channel => {
+        if (channel.source !== SOURCE) return channel
+        const thread = rewriteThreadKey(channel.thread)
+        const address = typeof channel.address.repository === 'string' ? channel.address : { ...channel.address, repository }
+        if (thread === channel.thread && address === channel.address) return channel
+        changed = true
+        return { ...channel, thread, address }
+      })
+      if (changed) store.tickets.save({ ...ticket, ...(follows ? { follows } : {}), channels })
+    }
+  })
+  step('the GitHub outbox', () => {
+    for (const row of store.db.prepare('SELECT id, value FROM outbox').all()) {
+      const receipt = JSON.parse(String(row.value)) as { channel?: ChannelRef } & Stored
+      const channel = receipt.channel
+      if (!channel || channel.source !== SOURCE) continue
+      const thread = rewriteThreadKey(channel.thread)
+      const address = typeof channel.address.repository === 'string' ? channel.address : { ...channel.address, repository }
+      if (thread === channel.thread && address === channel.address) continue
+      store.db.prepare('UPDATE outbox SET value=? WHERE id=?').run(JSON.stringify({ ...receipt, channel: { ...channel, thread, address } }), String(row.id))
+    }
+  })
+  step('the GitHub cursors', () => {
+    const rename = (from: string, to: string): void => {
+      const value = store.get<unknown>(from)
+      if (value === undefined) return
+      if (store.get<unknown>(to) === undefined) store.set(to, value)
+      store.delete(from)
+    }
+    rename('github-since', KV.github.since(repository))
+    rename('github-retry', KV.github.retries(repository))
+    rename('github-branch-ci', KV.github.branchCi(repository))
+    for (const name of store.keys('github-cursor:')) {
+      const number = name.slice('github-cursor:'.length)
+      if (/^\d+$/.test(number)) rename(name, KV.github.cursor(repository, Number(number)))
+    }
+    for (const name of store.keys('github-poll:')) {
+      const number = name.slice('github-poll:'.length)
+      if (/^\d+$/.test(number)) rename(name, KV.github.poll(repository, Number(number)))
+    }
+    for (const name of store.keys('github-ci:')) {
+      const number = name.slice('github-ci:'.length)
+      if (/^\d+$/.test(number)) rename(name, KV.github.ci(repository, Number(number)))
+    }
+    for (const name of store.keys('github-stream:')) {
+      const stream = name.slice('github-stream:'.length)
+      if (stream && !stream.includes(':')) rename(name, KV.github.stream(repository, stream))
+    }
+  })
+}
+
 function triggerTimes(store: Store): void {
   for (const row of store.db.prepare('SELECT id, at FROM trigger').all()) {
     const at = isoTime(String(row.at))
@@ -182,7 +338,11 @@ function withoutRemovedFields(value: Stored): Stored {
       ...(memberChat ? { syncChat: memberChat } : {}) },
     github: { allowed: people.filter(member => member.github).map(member => ({ id: member.github! })) },
   } : undefined
-  const withoutMerge = (id: string, config: unknown) => { if (id !== 'github' || !isObject(config)) return config; const { mergeCli: _mergeCli, ...fields } = config; return fields }
+  const withoutMerge = (id: string, config: unknown) => {
+    if (id !== 'github' || !isObject(config)) return config
+    const { mergeCli: _mergeCli, ...fields } = config
+    return githubConfigOf(fields)
+  }
   const instances = sources ? Object.fromEntries(Object.entries(sources).map(([id, instance]) => {
     const { authority: _authority, ...fields } = instance
     return [id, 'config' in fields ? { ...fields, config: withoutMerge(id, fields.config) } : fields]
@@ -448,23 +608,24 @@ function feishuThreadLinks(store: Store): void {
     if (chatId) store.threads.save({ ...thread, meta: { ...thread.meta, url: feishuChatLink(lark ? 'lark' : 'feishu', chatId) } })
   }
 }
+type LegacyRetry = { since: string; pr: boolean; failedAt?: string; attempts?: number }
 function issueSourceRecords(store: Store): void {
   store.db.exec(`UPDATE trigger SET value = json_set(value, '$.source', 'github') WHERE value ->> '$.source' = 'github-issue'`)
   const pending = store.get('github-issue-pending' as Key<Record<string, { number: number; at: string }>>) ?? {}
-  const retries = { ...store.get(KV.github.retries) }
+  const retries: Record<string, LegacyRetry> = { ...store.get('github-retry' as Key<Record<string, LegacyRetry>>) }
   for (const { number, at } of Object.values(pending)) {
     if (!(Date.now() - Date.parse(at) < POLL_HORIZON_MS)) continue
     const retry = retries[number]
     retries[number] = { ...retry, since: retry && retry.since < at ? retry.since : at, pr: retry?.pr ?? false }
   }
-  if (Object.keys(retries).length) store.set(KV.github.retries, retries)
+  if (Object.keys(retries).length) store.set('github-retry' as Key<Record<string, LegacyRetry>>, retries)
   const kept = ['github-issue-pending', 'github-issues-since', 'github-issues-started-at', ...store.keys('github-issue-eligibility:')]
   for (const name of kept) store.delete(name)
 }
 function githubCursors(store: Store): void {
   for (const name of [...store.keys('github-thread:'), ...store.keys('thread-since:github:')]) {
     const at = store.get<string>(name as Key<string>)
-    const cursor = KV.github.cursor(Number(name.slice(name.lastIndexOf(':') + 1)))
+    const cursor = `github-cursor:${Number(name.slice(name.lastIndexOf(':') + 1))}` as Key<string>
     const current = store.get(cursor)
     if (at && !(current && current >= at)) store.set(cursor, at)
     store.delete(name)

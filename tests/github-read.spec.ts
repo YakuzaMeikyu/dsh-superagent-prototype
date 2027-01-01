@@ -65,3 +65,18 @@ it('reads an Issue or PR as its author, time, title, state, description and a PR
   expect(await readGithub(commands, 'github/pulls/9')).toEqual({ number: 9, title: 'Fix the margin', state: 'open', draft: true, head: 'agent/fix',
     base: 'main', labels: ['ui'], id: '9', from: 'carol', at: '2026-09-09T00:00:00Z', text: 'Details', url: 'https://github.com/acme/widgets/pull/9' })
 })
+
+it('reads another watched repository by naming it, and refuses one the Source does not watch', async () => {
+  const multi = new Commands(() => testDeployment({ repositories: ['acme/widgets', 'acme/gadgets'] }), {}, new AbortController().signal)
+  const comments = Array.from({ length: 20 }, (_, id) => ({ id, body: 'comment' }))
+  const gh = vi.spyOn(multi, 'gh').mockResolvedValue(comments)
+  expect(await readGithub(multi, 'github/acme/gadgets/issues/9/comments/2'))
+    .toMatchObject({ next_resource: 'github/acme/gadgets/issues/9/comments/3' })
+  expect(gh).toHaveBeenCalledWith(['api', 'repos/acme/gadgets/issues/9/comments?per_page=20&page=2'])
+  gh.mockClear()
+  expect(await readGithub(multi, 'github/issues/9/comments/1', 'acme/gadgets')).toMatchObject({ next_resource: 'github/issues/9/comments/2' })
+  expect(gh).toHaveBeenCalledWith(['api', 'repos/acme/gadgets/issues/9/comments?per_page=20&page=1'])
+  gh.mockClear()
+  await expect(readGithub(multi, 'github/other/repo/issues/9/comments/1')).rejects.toThrow('GitHub repository is not configured: other/repo')
+  expect(gh).not.toHaveBeenCalled()
+})

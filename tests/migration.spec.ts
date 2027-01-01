@@ -33,6 +33,29 @@ function schema10(path: string, records: Record<string, unknown>, rows: { ticket
   db.exec('CREATE TABLE inbox (id TEXT PRIMARY KEY, value TEXT NOT NULL)')
   db.close()
 }
+
+function schema11(path: string, records: Record<string, unknown>,
+  rows: { ticket?: object[]; decision?: object[]; thread?: object[]; trigger?: object[]; outbox?: object[] } = {}): void {
+  new Store(path).close()
+  const db = new DatabaseSync(path)
+  const set = (name: string, value: unknown) => db.prepare('INSERT INTO kv VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(name, JSON.stringify(value))
+  db.prepare("UPDATE kv SET value='11' WHERE key='schema'").run()
+  set('schema', 11)
+  for (const [name, value] of Object.entries(records)) set(name, value)
+  for (const ticket of rows.ticket ?? []) db.prepare('INSERT INTO ticket VALUES (?,?)').run((ticket as { id: string }).id, JSON.stringify(ticket))
+  for (const decision of rows.decision ?? []) {
+    const { id, threadKey } = decision as { id: string; threadKey: string }
+    db.prepare('INSERT INTO decision VALUES (?,?,?)').run(id, threadKey, JSON.stringify(decision))
+  }
+  for (const thread of rows.thread ?? []) db.prepare('INSERT INTO thread VALUES (?,?)').run((thread as { key: string }).key, JSON.stringify(thread))
+  for (const trigger of rows.trigger ?? []) {
+    const { id, at } = trigger as { id: string; at: string }
+    db.prepare('INSERT INTO trigger VALUES (?,?,?)').run(id, JSON.stringify(trigger), at)
+  }
+  for (const receipt of rows.outbox ?? []) db.prepare('INSERT INTO outbox (id, value) VALUES (?,?)').run((receipt as { id: string }).id, JSON.stringify(receipt))
+  db.close()
+}
+
 const actor = { source: 'feishu', id: 'ou_alice' }
 const mandate = (basis: object) => ({ strength: 'explicit', policyVersion: 'v1', basis, actor, scope: 'small' })
 
@@ -187,7 +210,7 @@ it('changes nothing when one step fails: the database stays at schema 10 as it w
   const ticket = { id: 't1', title: 'Fix', decisionId: 'd1', channels: [], state: 'open', assignments: [], inputs: [], undelivered: [], summary: '', createdAt: '1',
     updatedAt: '2', mandate: mandate({ via: 'listed' }), meta: { sourceTriggerId: 'trig-1', workspace: '/w/fix-1' } }
   schema10(path, { settings: { executor: { maxWorkers: 'many' } } }, { ticket: [ticket] })
-  expect(() => new Store(path)).toThrow(/^The orchestrator database is unchanged at schema 10: its migration to schema 11 failed: the settings: /)
+  expect(() => new Store(path)).toThrow(/^The orchestrator database is unchanged at schema 10: its migration to schema 12 failed: the settings: /)
   const db = new DatabaseSync(path)
   expect(db.prepare("SELECT value FROM kv WHERE key='schema'").get()).toEqual({ value: '10' })
   expect(JSON.parse(String(db.prepare("SELECT value FROM ticket WHERE id='t1'").get()!.value))).toMatchObject({ meta: { workspace: '/w/fix-1' } })
@@ -381,9 +404,9 @@ it('writes the Sources\' records in their current shape once, so no Source conve
   expect(store.receipts.waiting()[0]!.channel.address).toEqual({ chatId: 'oc_dm', messageId: 'om_1', direct: 'true' })
   expect(store.threads.get('feishu:oc_team:om_9')!.meta.url).toBe('https://applink.feishu.cn/client/chat/open?openChatId=oc_team')
   expect(store.triggers.get('issue')!.source).toBe('github')
-  expect(store.get(KV.github.retries)).toEqual({ 12: { since: recent, pr: false } })
-  expect(store.get(KV.github.cursor(7))).toBe('2026-09-03T00:00:00.000Z')
-  expect(store.get(KV.github.cursor(8))).toBe('2026-09-04T00:00:00.000Z')
+  expect(store.get('github-retry')).toEqual({ 12: { since: recent, pr: false } })
+  expect(store.get('github-cursor:7')).toBe('2026-09-03T00:00:00.000Z')
+  expect(store.get('github-cursor:8')).toBe('2026-09-04T00:00:00.000Z')
   for (const name of ['github-issue-pending', 'github-issues-since', 'github-thread:7', 'thread-since:github:7', 'github-thread:8']) {
     expect(store.get(name)).toBeUndefined()
   }
@@ -443,7 +466,7 @@ it('names the ticket it stopped at when a ticket does not read, and leaves the d
   const path = join(directory, 'db.sqlite')
   const { inputs: _inputs, ...broken } = ticket10('t9')
   schema10(path, {}, { ticket: [broken] })
-  expect(() => new Store(path)).toThrow(/^The orchestrator database is unchanged at schema 10: its migration to schema 11 failed: ticket t9: /)
+  expect(() => new Store(path)).toThrow(/^The orchestrator database is unchanged at schema 10: its migration to schema 12 failed: ticket t9: /)
   const db = new DatabaseSync(path)
   expect(db.prepare("SELECT value FROM kv WHERE key='schema'").get()).toEqual({ value: '10' })
   expect(JSON.parse(String(db.prepare("SELECT value FROM ticket WHERE id='t9'").get()!.value))).toEqual(broken)
@@ -502,5 +525,60 @@ it('delivers the candidate of an Eval in progress at the upgrade again, so its d
   const store = new Store(path)
   const effects = store.db.prepare("SELECT key, value FROM effect WHERE kind = 'assessment'").all().map(row => [row.key, JSON.parse(String(row.value))])
   expect(effects).toEqual([['e9', { triggerId: 'issue-9' }]])
+  store.close()
+})
+
+it('moves a schema 11 deployment from one repository to per-repository GitHub identity and cursors', () => {
+  const path = join(directory, 'db.sqlite')
+  const channel = { source: 'github', thread: 'github:7', address: { number: '7', url: 'https://github.com/acme/widgets/issues/7' } }
+  const trigger = { id: 'gh-1', source: 'github', threads: [{ source: 'github', id: '7' }], actor: { source: 'github', id: 'alice' }, human: true,
+    at: '2026-09-09T00:00:00Z', text: 'Login fails', channel, meta: { number: 7, isPr: false, kind: 'issue' } }
+  const ticket = { id: 't1', title: 'Fix login', decisionId: 'd1', channels: [channel], assignments: [], inputs: [], undelivered: [],
+    follows: [{ thread: 'github:8', own: true }], createdAt: '1', updatedAt: '2',
+    mandate: { strength: 'explicit', policyVersion: '', basis: { via: 'listed' }, actor: { source: 'github', id: 'alice' }, scope: '' },
+    origin: { triggerId: 'gh-1', triggerIds: ['gh-1'] } }
+  schema11(path, {
+    'settings-revision': 1,
+    'settings-version:1': { revision: 1, previousRevision: null, savedAt: '', source: 'panel', policyVersion: '', policyChanged: false, notified: [],
+      settings: { sources: { github: { enabled: true, config: { repository: 'acme/widgets', cli: 'gh-agent', pollSeconds: 60 } } } } },
+    'github-since': '2026-09-08T00:00:00.000Z',
+    'github-retry': { 7: { since: '2026-09-08T00:00:00.000Z', pr: false } },
+    'github-cursor:7': '2026-09-08T00:00:00.000Z',
+    'github-poll:7': { conversation: { since: '2026-09-08T00:00:00.000Z', etag: '"a"' } },
+    'github-stream:issues': { since: '2026-09-08T00:00:00.000Z', started: { issues: '2026-09-08T00:00:00.000Z' } },
+    'github-branch-ci': { branch: 'main', failures: [], revision: 2 },
+    'github-ci:7': { fingerprint: 'f', revision: 1 },
+  }, {
+    thread: [{ key: 'github:7', ref: { source: 'github', id: '7' }, createdAt: '', subscriptions: ['t1'], correlated: ['github:8'], pending: [],
+      meta: { number: 7, isPr: false, title: 'Login fails' } }],
+    trigger: [trigger],
+    decision: [{ id: 'd1', threadKey: 'github:7', evalId: 'e1', triggerIds: ['gh-1'], policyVersion: '', at: '', kind: 'ignore', reason: [], strength: 'explicit' }],
+    ticket: [ticket],
+    outbox: [{ id: 'r1', channel, text: 'Done', kind: 'reply', status: 'pending' }],
+  })
+  const store = new Store(path)
+  expect(store.settings().sources.github!.config).toEqual({ repositories: [{ id: 'acme/widgets' }], cli: 'gh-agent', pollSeconds: 60 })
+  const thread = store.threads.get('github:acme/widgets:7')!
+  expect(store.threads.get('github:7')).toBeUndefined()
+  expect(thread).toMatchObject({ key: 'github:acme/widgets:7', ref: { source: 'github', id: 'acme/widgets:7' },
+    correlated: ['github:acme/widgets:8'], meta: { repository: 'acme/widgets', number: 7 } })
+  expect(store.triggers.get('gh-1')).toMatchObject({ threads: [{ source: 'github', id: 'acme/widgets:7' }],
+    channel: { thread: 'github:acme/widgets:7', address: { repository: 'acme/widgets', number: '7' } }, meta: { repository: 'acme/widgets', number: 7 } })
+  expect(store.read.threadTriggers('github:acme/widgets:7').map(item => item.id)).toEqual(['gh-1'])
+  expect(store.tickets.get('t1')).toMatchObject({ follows: [{ thread: 'github:acme/widgets:8', own: true }],
+    channels: [{ thread: 'github:acme/widgets:7', address: { repository: 'acme/widgets', number: '7' } }] })
+  expect(store.decisions.get('d1')).toMatchObject({ threadKey: 'github:acme/widgets:7' })
+  expect(store.decisions.byThread('github:acme/widgets:7').map(item => item.id)).toEqual(['d1'])
+  expect(store.receipts.get('r1')).toMatchObject({ channel: { thread: 'github:acme/widgets:7', address: { repository: 'acme/widgets', number: '7' } } })
+  expect(store.get('github-since:acme/widgets')).toBe('2026-09-08T00:00:00.000Z')
+  expect(store.get('github-retry:acme/widgets')).toEqual({ 7: { since: '2026-09-08T00:00:00.000Z', pr: false } })
+  expect(store.get('github-cursor:acme/widgets:7')).toBe('2026-09-08T00:00:00.000Z')
+  expect(store.get('github-poll:acme/widgets:7')).toEqual({ conversation: { since: '2026-09-08T00:00:00.000Z', etag: '"a"' } })
+  expect(store.get('github-stream:acme/widgets:issues')).toEqual({ since: '2026-09-08T00:00:00.000Z', started: { issues: '2026-09-08T00:00:00.000Z' } })
+  expect(store.get('github-branch-ci:acme/widgets')).toEqual({ branch: 'main', failures: [], revision: 2 })
+  expect(store.get('github-ci:acme/widgets:7')).toEqual({ fingerprint: 'f', revision: 1 })
+  for (const legacy of ['github-since', 'github-retry', 'github-cursor:7', 'github-poll:7', 'github-stream:issues', 'github-branch-ci', 'github-ci:7']) {
+    expect(store.get(legacy)).toBeUndefined()
+  }
   store.close()
 })
