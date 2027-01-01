@@ -95,7 +95,7 @@ it('shows the account each CLI signs in as, and keeps a saved CLI on screen whil
   const labels = () => [...github.querySelectorAll('label')].map(label => label.textContent)
   expect(github.textContent).toContain('监听的仓库')
   expect(labels()).toEqual(['智能体的 GitHub CLI'])
-  expect(github.querySelector('.dt-rows .dt-row-label')?.textContent).toBe('acme/widgets')
+  expect(github.querySelector<HTMLInputElement>('.dt-rows input[aria-label="仓库"]')?.value).toBe('acme/widgets')
   await type(field<HTMLInputElement>('智能体的 GitHub CLI'), 'gh-other')
   expect(github.textContent).not.toContain('当前账号 @agent-bot')
   await click(zh.discard)
@@ -119,10 +119,49 @@ it('adds another repository to the GitHub Source from the panel', async () => {
   const github = all('.dt-card')[1]!
   const add = [...github.querySelectorAll('button')].find(button => button.textContent === '添加')!
   await click(add)
-  const input = github.querySelector<HTMLInputElement>('input[aria-label="仓库"]')!
+  const input = [...github.querySelectorAll('.dt-rows-item')].at(-1)!.querySelector<HTMLInputElement>('input[aria-label="仓库"]')!
   await type(input, 'acme/gadgets')
   await act(async () => { github.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) }); await settle()
   expect(server.settings.sources.github!.config).toMatchObject({ repositories: [{ id: 'acme/widgets' }, { id: 'acme/gadgets' }] })
+})
+
+it('keeps saved repositories editable and confirms a row with Enter without submitting the form', async () => {
+  await mount()
+  await click(tab(zh['tab.settings']))
+  const github = all('.dt-card')[1]!
+  const rows = () => [...github.querySelectorAll<HTMLInputElement>('input[aria-label="仓库"]')]
+  expect(rows().map(input => input.value)).toEqual(['acme/widgets'])
+  await type(rows()[0]!, 'acme/gadgets')
+  const add = [...github.querySelectorAll('button')].find(button => button.textContent === '添加')!
+  await click(add)
+  await type(rows()[1]!, 'acme/tools')
+  const requests = server.requests.length
+  let prevented = false
+  await act(async () => {
+    const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    rows()[1]!.dispatchEvent(event)
+    prevented = event.defaultPrevented
+  })
+  await settle()
+  expect(prevented).toBe(true)
+  expect(server.requests.length).toBe(requests)
+  expect(server.settings.sources.github!.config).toMatchObject({ repositories: [{ id: 'acme/widgets' }] })
+  expect(rows().map(input => input.value)).toEqual(['acme/gadgets', 'acme/tools'])
+  await click(zh.save)
+  expect(server.settings.sources.github!.config).toMatchObject({ repositories: [{ id: 'acme/gadgets' }, { id: 'acme/tools' }] })
+})
+
+it('keeps a saved repository editable after saving its new name', async () => {
+  await mount()
+  await click(tab(zh['tab.settings']))
+  const github = all('.dt-card')[1]!
+  await type(github.querySelector<HTMLInputElement>('input[aria-label="仓库"]')!, 'acme/gadgets')
+  await click(zh.save)
+  expect(server.settings.sources.github!.config).toMatchObject({ repositories: [{ id: 'acme/gadgets' }] })
+  const input = github.querySelector<HTMLInputElement>('input[aria-label="仓库"]')!
+  expect(input.value).toBe('acme/gadgets')
+  expect(input.readOnly).toBe(false)
+  expect(input.closest('.dt-rows-item')).not.toBeNull()
 })
 
 it('points a setup problem at the settings that fix it', async () => {
