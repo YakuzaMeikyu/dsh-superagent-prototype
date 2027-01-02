@@ -246,7 +246,7 @@ Validation inherits an omitted base from the saved override, drops removed parts
 
 Each model request binds the Session to the current prompt revision. The revisions it used are stored durably: `promptVersion` identifies the active one and `mayRead` restricts which versions a worker can inspect. Registrations are tracked in one map per agent.
 
-`status` and `promptVersion` serve prompt pages. Saves go through `Prompts.save` and notify the main Session. `modelRetry` exposes model-budget retry state. `Sessions` also forwards managed non-subagent Session events to `ThroughputAlerts` (`src/app/throughput-alerts.ts`), which queues a Channel notice when a step's output throughput stays below the `alerts` threshold. It forwards managed Executor and subagent Session events, and their restored events, to `UsageTracker` (`src/app/usage.ts`), which persists per-Ticket token records by route and DeepSeek billing period (`src/deepseek-pricing.ts`) in the shared Store; views price them with the `pricing` settings in CNY off-peak/peak rates and show tokens and cost on Ticket rows and pages, and totals across all Tickets on Overview and across the filtered Tickets on Execution.
+`status` and `promptVersion` serve prompt pages. Saves go through `Prompts.save` and notify the main Session. `modelRetry` exposes model-budget retry state. `Sessions` also forwards managed non-subagent Session events to `ThroughputAlerts` (`src/app/throughput-alerts.ts`), which queues a Channel notice when a step's output throughput stays below the `alerts` threshold. It forwards managed Executor and subagent Session events, and their restored events, to `UsageTracker` (`src/app/usage.ts`), which persists per-Ticket token records and the main Session's separate records by route and DeepSeek billing period (`src/deepseek-pricing.ts`) in the shared Store; views price them with the `pricing` settings in CNY off-peak/peak rates and show tokens and cost on Ticket rows and pages, a total across all Tickets plus the main Session with the main Session's share on Overview, and totals across the filtered Tickets on Execution.
 
 ### Glue
 
@@ -344,7 +344,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/delivery.ts` | `AgentDelivery`: delivers a message to a DeepSeek Harness agent once per request id, also across a restored Session |
 | `src/app/retry-health.ts` | `RetryHealth`: which Sessions wait on a model budget retry, for the `models` health entry |
 | `src/app/throughput-alerts.ts` | `ThroughputAlerts`: measures each managed Session step's output throughput from Session events, and queues a Channel notice when it stays below the `alerts` threshold |
-| `src/app/usage.ts` | `UsageTracker`: folds provider-reported token usage of each worker process's Executor and subagent Sessions per Ticket, route and DeepSeek peak/off-peak period into the shared Store, backfills and upgrades local Sessions in the background after readiness, and prices Ticket totals with the configured CNY off-peak/peak rates |
+| `src/app/usage.ts` | `UsageTracker`: folds provider-reported token usage of each worker process's Executor and subagent Sessions per Ticket and of the control process's main Session, route and DeepSeek peak/off-peak period into the shared Store, backfills and upgrades local Sessions in the background after readiness (workers: Tickets; control: main Session; role `all`: both), and prices Ticket and main Session totals with the configured CNY off-peak/peak rates |
 | `src/deepseek-pricing.ts` | DeepSeek official peak schedule in Beijing time with the Chinese public-holiday snapshot, and the timestamp-to-billing-period classifier used by the usage fold |
 | `src/app/role-models.ts` | Resolves the Eval and Executor models, and seeds a new Session with its role's model |
 | `src/app/assessment.ts` | The MasterAssessor, the assessment schema and the window `orchestrator_eval` answers |
@@ -359,12 +359,12 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/http.ts` | The `/orchestrator/api` routes: the same-origin check, request limits and one status per kind of failure |
 | `src/app/api.ts` | `Api`, every route with its parameters, query, body and response, and the filters of the lists; it imports only types, so the panel bundles it |
 | `src/app/views/text.ts` | The two forms of a view's text: `preview`, plain text on one line, and `markdown` without HTML; `plain` and `readable` |
-| `src/app/views/records.ts` | The rows the views share: Triggers, Tickets, Threads, Decisions and Channel links, and `ownersOf`, the owners of follow-ups as one request reads them |
+| `src/app/views/records.ts` | The rows the views share: Triggers, Tickets, Threads, Decisions and Channel links; `ownersOf`, the owners of follow-ups as one request reads them; and the snapshot of Ticket usage totals and the main Session's usage |
 | `src/app/views/tickets.ts` | The Ticket lists by stage, a Ticket's page, the Mandate basis facts and the Executor's load |
 | `src/app/views/threads.ts` | The Thread lists, a Thread's timeline, the search and the Decision list |
 | `src/app/views/sources.ts` | The Source status: each Source instance's state, its last day's counts, and what it filtered and dropped in that day |
 | `src/app/views/settings.ts` | The settings page's view: each block with its revision, each Source's settings with its kind's form, and the execution environment |
-| `src/app/views/overview.ts` | The overview: Tickets that need a person, problems, the last day's flow and the Executor's load |
+| `src/app/views/overview.ts` | The overview: Tickets that need a person, problems, the last day's flow, the Executor's load, and the Token total with the main Session's share |
 | `src/executor/dsh.ts` | The DshExecutor, `WorkerSlots`, `ticketExecution`, `inputMessage` and `mandateInstructions` |
 | `src/executor/workspaces.ts` | Inactive Ticket workspace selection and cleanup: ended Tickets, workspace directory removal with Git retention checks, and workspace registration deletion |
 | `src/executor/background.ts` | A worker's background work in DeepSeek Harness, the shell jobs its Session owns (`ctx.jobs`) and its subagents (`ctx.subagents`): `runningJobs`, `untilQuiet`, `killJobs`, `collectJobs`, `stopSubagents`, `stopBackground`, `until`, and `cancelled`, the workers whose turn a stop of their subagents cancelled |
@@ -395,7 +395,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/client/provider.tsx` | What every page reads from its host: copy, calls, navigation, notices, the state poll, and `restart`, which reads the state quickly while dsh-superagent restarts |
 | `src/client/api.ts` | Calls and polls of the management API, typed by `src/app/api.ts`, and the Decision filters of the Eval status |
 | `src/client/route.ts` | The tabs, the settings groups, the typed routes that `parseRoute` reads, and the route memory with the settings group opened last |
-| `src/client/overview.tsx` | The overview |
+| `src/client/overview.tsx` | The overview, including the Token total and the main Session's share |
 | `src/client/source.tsx`, `trigger.tsx`, `eval.tsx`, `execution.tsx` | One file per stage: its status, and its settings where it has some |
 | `src/client/thread.tsx`, `ticket.tsx` | The record pages: a Thread with its timeline, and a Ticket with its authorization, Inputs and Assignments |
 | `src/client/settings.tsx` | The Settings tab: the group navigation and the group on screen |
@@ -444,7 +444,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/delivery.spec.ts` | `AgentDelivery` |
 | `tests/retry-health.spec.ts`, `tests/role-models.spec.ts` | Model budget retries, and the models of the two roles |
 | `tests/throughput-alerts.spec.ts` | Throughput alerts: the throughput definition, thresholds, consecutive steps, cooldown, settings validation, and Channel delivery through the Outbox |
-| `tests/usage.spec.ts` | Ticket token usage: folding Session events by route and DeepSeek period, retries and replacements, CNY peak/off-peak pricing and fallback, Ticket aggregation, legacy records, seeding, live observation, and startup backfill |
+| `tests/usage.spec.ts` | Token usage: folding Session events by route and DeepSeek period, retries and replacements, CNY peak/off-peak pricing and fallback, Ticket aggregation, main Session records and pricing, legacy records, seeding, live observation, and startup backfill for Tickets or the main Session |
 | `tests/deepseek-pricing.spec.ts` | The DeepSeek peak schedule: Beijing-time windows, weekdays, holidays, weekends, and the timestamp-to-period classifier |
 | `tests/intake.spec.ts` | The intake schedule: schema limits, timezone and weekday windows, all-day windows, holiday dates and rules, auto-synced calendar merging, overnight windows, daylight saving time, next boundaries, status and effective pause |
 | `tests/cn-holidays.spec.ts` | The Chinese public-holiday service: date validation, Beijing-year fetches, off-day parsing, caching, partial failures, and the built-in fallback |
@@ -453,7 +453,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/runtime-concurrency.spec.ts` | Work that overlaps: Triggers during a pass, Tickets that change during deliveries and launches |
 | `tests/http.spec.ts` | The same-origin and loopback checks, the status of each kind of failure, the body limit, path parameters and queries |
 | `tests/settings.spec.ts` | Settings saves that race a model or account check, a Policy sync that a save outran, and the refusals of the pause, a sync and a block |
-| `tests/views.spec.ts` | What the management views derive from the Store, such as the Thread a dropped message belongs to |
+| `tests/views.spec.ts` | What the management views derive from the Store, such as the Thread a dropped message belongs to and the main Session's share of Overview usage |
 | `tests/timeline.spec.ts` | A Thread's pages and a Trigger's neighbours by time and then id, with every received Trigger's time in one form |
 | `tests/migration.spec.ts` | The schema 11 migration: every stored record in its current shape, and the refusal of older schemas |
 | `tests/store.spec.ts` | Repositories and their working sets, in SQLite as in memory, the kv area, with every key of `KV` spelled only in `src/kv.ts` and the migration, settings history and queries |

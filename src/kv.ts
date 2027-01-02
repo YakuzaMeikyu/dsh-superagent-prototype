@@ -1,6 +1,6 @@
 import type { PromptVersion } from './app/prompts.ts'
 import type { SettingsVersion } from './app/store.ts'
-import type { SessionUsageRecord } from './app/usage.ts'
+import type { MainUsageRecord, SessionUsageRecord } from './app/usage.ts'
 import type { CnHolidayCalendar } from './cn-holidays.ts'
 import type { SettingsSave } from './policy.ts'
 import type { GithubPollState, Retry } from './sources/github.ts'
@@ -27,7 +27,8 @@ export const KV = {
   },
   executor: { workspaceCleanup: family<number, [worker: string]>('executor-workspace-cleanup:') },
   sessions: { prompts: family<number[], [session: string]>('session-prompts:') },
-  usage: { session: family<SessionUsageRecord, [worker: string, session: string]>('usage-session:') },
+  usage: { session: family<SessionUsageRecord, [worker: string, session: string]>('usage-session:'),
+    main: family<MainUsageRecord, [worker: string, session: string]>('usage-main:') },
   intake: { holidays: record<CnHolidayCalendar>('intake-holidays') },
   queues: { relays: record<{ id: string; text: string }[]>('relay-queue'), unsubscribed: record<string[]>('subscription-results'),
     prompts: record<number | null>('prompt-notification'), settings: record<number | null>('settings-notification') },

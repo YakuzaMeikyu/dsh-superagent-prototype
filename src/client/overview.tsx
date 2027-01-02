@@ -5,7 +5,7 @@ import { useAction, usePanel, usePanelData } from './provider.tsx'
 import { setupPage, settingsRoute, type Route } from './route.ts'
 import { TicketLine } from './rows.tsx'
 import { healthText, localized, reasonLabel, valueLabel, readableMarkers } from './text.ts'
-import { UsageTotals } from './usage.tsx'
+import { UsageTotals, usageSummary } from './usage.tsx'
 import { CheckSetupButton, ConfirmButton, Hint, LoadState, Section, SetupMessage } from './widgets.tsx'
 
 function ProblemLine({ problem, onChanged }: { problem: Problem; onChanged: () => Promise<void> }) {
@@ -77,7 +77,11 @@ export function OverviewPage() {
         : <Hint>{t('needsYouNone')}</Hint>}
     </Section>
     <Section title={t('usageTitle')} action={more({ page: 'execution' })}>
-      {data.usage.tokens.totalTokens > 0 ? <UsageTotals usage={data.usage} /> : <Hint>{t('usageNone')}</Hint>}
+      {data.usage.tokens.totalTokens > 0 ? <>
+        <UsageTotals usage={data.usage} />
+        {data.mainUsage && data.mainUsage.tokens.totalTokens > 0 && <Hint>{t('usageMainBreakdown',
+          { summary: usageSummary(t, data.mainUsage) })}</Hint>}
+      </> : <Hint>{t('usageNone')}</Hint>}
     </Section>
     {data.problems.length > 0 && <Section title={t('problems')} count={data.problems.length}>
       <ul className="dt-list dt-cards">{data.problems.map((problem, index) => <ProblemLine key={index} problem={problem}

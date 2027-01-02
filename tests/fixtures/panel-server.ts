@@ -93,7 +93,7 @@ export interface PanelServer {
   threads: ThreadRow[]
   threadPages: (key: string, query: { before?: string; around?: string }) => ThreadPageView | undefined
   person: TicketRow[]; search: Pick<ApiResponse<'GET search'>, 'items' | 'threads'>; history: HistoryView
-  overviewUsage?: TicketUsageView; ticketsUsage?: TicketUsageView
+  overviewUsage?: TicketUsageView; overviewMainUsage?: TicketUsageView; ticketsUsage?: TicketUsageView
   requests: { path: string; method: string; body?: unknown }[]
   misuse: string[]
   queued: Set<string>
@@ -200,6 +200,7 @@ const overviewView = (): ApiResponse<'GET overview'> => {
     flow: { received: 12, filtered: 2, triggers: 10, judged: 5, accepted: 1, evaluating: 0,
       dropped: server.dropped.filter(item => item.dropped.at >= dayAgo()).length },
     usage: server.overviewUsage ?? zeroUsage(),
+    mainUsage: server.overviewMainUsage ?? zeroUsage(),
     policyVersion: 'abcdef1234567890',
   }
 }

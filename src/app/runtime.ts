@@ -133,7 +133,7 @@ export class Runtime extends Service implements SourceHost {
       })
       const controlSide = !worker
       const outbox = this.outbox = new Outbox({ store, effects, sources, commands, paused: () => this.paused() }, controlSide)
-      const usage = this.usage = new UsageTracker({ store, context: ctx, workerId: machine.workerId ?? '',
+      const usage = this.usage = new UsageTracker({ store, context: ctx, workerId: machine.workerId ?? '', masterId,
         report: error => ctx.logger.warn('dsh-superagent usage tracking failed: %s', String(error)) })
       const throughput = this.throughput = new ThroughputAlerts({ store, outbox,
         channel: (source, address) => {
@@ -279,11 +279,12 @@ export class Runtime extends Service implements SourceHost {
     this.holidayLoop.unref?.()
     this.requestHolidaySync()
     this.runtimeHealth.set({ state: 'ready', detail: 'Orchestrator is ready', at: now() })
-    if (role !== 'control') this.backfillUsage()
+    this.backfillUsage()
   }
   private backfillUsage(): void {
-    if (this.machine.role === 'control') return
-    void this.usage.backfill().catch(error => this.ctx.logger.warn('dsh-superagent usage backfill failed: %s', String(error)))
+    const role = this.machine.role
+    void this.usage.backfill({ tickets: role !== 'control', main: role !== 'worker' })
+      .catch(error => this.ctx.logger.warn('dsh-superagent usage backfill failed: %s', String(error)))
   }
   private workerTick(): void {
     if (this.closing()) return

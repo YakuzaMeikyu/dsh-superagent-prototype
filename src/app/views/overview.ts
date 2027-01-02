@@ -8,6 +8,7 @@ import { sourceHealth, type HealthMap } from './sources.ts'
 import { ticketRow, type ExecutorLoad } from './tickets.ts'
 import { preview } from './text.ts'
 import { poolMaxWorkers } from '../../executor/worker-pool.ts'
+import { sumUsage } from '../usage.ts'
 
 function unjudged(store: Store, since: string): { thread: Thread; decision: Decision }[] {
   const seen = new Set<string>()
@@ -59,13 +60,15 @@ export function overview(host: ViewHost, health: HealthMap, policyVersionValue: 
   const stats = Object.values(store.read.triggerStats(since))
   const received = stats.reduce((sum, item) => sum + item.received, 0), filtered = stats.reduce((sum, item) => sum + item.filtered, 0)
   const judgement = store.read.flow(since)
+  const mainUsage = view.mainUsage()
   return {
     problems,
     person: open.filter(ticket => ticketStage(ticket).stage === 'person').map(ticket => ticketRow(view, ticket)),
     executor: { ...load, maxWorkers: poolMaxWorkers(store, settings.executor.maxWorkers), idle: open.filter(ticket => ticketStage(ticket).stage === 'idle').length },
     flow: { received, filtered, triggers: received - filtered, judged: judgement.judged, accepted: judgement.accepted,
       evaluating: evaluating.length, dropped: store.read.droppedSince(since) },
-    usage: view.usageTotal(),
+    usage: sumUsage([view.usageTotal(), mainUsage], settings.pricing),
+    mainUsage,
     policyVersion: policyVersionValue,
   }
 }
