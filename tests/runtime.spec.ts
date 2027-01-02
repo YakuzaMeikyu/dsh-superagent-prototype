@@ -1770,3 +1770,20 @@ it('keeps the Policy the main Session judges by in its prompt, after admission a
   expect(policy()).toContain('No rule is enabled: a proactive candidate can only be ignored.')
   expect(policy()).toContain('The accept mode and the rules decide proactive candidates only')
 })
+
+it('tracks the main Session token usage in the Overview total without adding it to Ticket usage', async () => {
+  const master = agents.get(runtime.masterId) as unknown as { session: unknown }
+  const eventCtx = (runtime as unknown as { ctx: Context }).ctx
+  const flash = 'deepseek-official/deepseek-flash'
+  eventCtx.emit('session/event', master.session as never, { type: 'request/header', seq: 1,
+    data: { header: { config: { provider: 'deepseek-official', model: 'deepseek-flash' } } } } as never)
+  eventCtx.emit('session/event', master.session as never, { type: 'assistant/message', seq: 2, time: Date.parse('2026-12-28T02:00:00Z'),
+    data: { turn: 1, step: 1, usage: { inputTokens: 100, outputTokens: 20 } } } as never)
+  const record = runtime.store.get(KV.usage.main('local', runtime.masterId))
+  expect(record?.routes[flash]?.peak).toEqual({ inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0 })
+  expect(runtime.store.keys(KV.usage.session.prefix)).toEqual([])
+  const view = overviewOf(runtime)
+  expect(view.mainUsage.tokens.totalTokens).toBe(120)
+  expect(view.usage.tokens.totalTokens).toBe(120)
+  expect(view.usage.cost).toBeCloseTo((100 * 2 + 20 * 8) / 1_000_000)
+})

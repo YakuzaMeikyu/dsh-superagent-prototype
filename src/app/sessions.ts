@@ -33,10 +33,12 @@ export interface SessionsHost {
   tools(agent: Agent, ticket?: Ticket): Tool[]
   readonly throughput?: { observe(sessionId: string, event: ThroughputEvent): void; clear(sessionId: string): void }
   readonly usage?: { seed(ticketId: string, sessionId: string, events: readonly SessionEvent[]): Promise<void> | void
-    observe(ticketId: string, sessionId: string, event: SessionEvent): void }
+    seedMain(sessionId: string, events: readonly SessionEvent[]): Promise<void> | void
+    observe(ticketId: string, sessionId: string, event: SessionEvent): void
+    observeMain(sessionId: string, event: SessionEvent): void }
 }
 
-interface SessionBinding { disposers: (() => void)[]; ticketId?: string; scope?: Context; skills?: { revision: number; dispose: () => void }; subagent?: true }
+interface SessionBinding { disposers: (() => void)[]; ticketId?: string; main?: true; scope?: Context; skills?: { revision: number; dispose: () => void }; subagent?: true }
 
 export const WORKER_PRESET = 'dsh-superagent-worker', ROUTER_PRESET = 'dsh-superagent-router'
 declare module '@deepseek-ai/cordis' {
@@ -86,6 +88,7 @@ export class Sessions {
       const binding = agent && agent.session === session ? this.bindings.get(agent) : undefined
       if (!agent || !binding) return
       if (binding.ticketId) this.host.usage?.observe(binding.ticketId, agent.id, event)
+      else if (binding.main) this.host.usage?.observeMain(agent.id, event)
       if (binding.subagent) return
       this.retryHealth.observe(agent.id, event)
       this.host.throughput?.observe(agent.id, event)
@@ -197,9 +200,9 @@ export class Sessions {
       if (ticketId) await this.seedUsage(agent, ticketId)
       return
     }
-    const binding: SessionBinding = { disposers: [], ...(ticket ? { ticketId: ticket.id } : {}) }
+    const binding: SessionBinding = { disposers: [], ...(ticket ? { ticketId: ticket.id } : master ? { main: true } : {}) }
     this.bindings.set(agent, binding)
-    await this.seedUsage(agent, ticket?.id)
+    await this.seedUsage(agent, ticket?.id, master)
     this.retryHealth.restore(agent.id, agent.session.snapshotEvents())
     if (agent.status === 'idle') this.retryHealth.clear(agent.id)
     this.updateModelHealth()
@@ -254,10 +257,11 @@ export class Sessions {
     this.bindings.set(agent, { disposers: this.workOnly(agent, ticketId), subagent: true, ticketId })
     return ticketId
   }
-  private async seedUsage(agent: Agent, ticketId: string | undefined): Promise<void> {
-    if (!ticketId || !this.host.usage || typeof agent.session.readEvents !== 'function') return
+  private async seedUsage(agent: Agent, ticketId: string | undefined, main = false): Promise<void> {
+    if ((!ticketId && !main) || !this.host.usage || typeof agent.session.readEvents !== 'function') return
     const events = await agent.session.readEvents()
-    await this.host.usage.seed(ticketId, agent.id, events)
+    if (main) await this.host.usage.seedMain(agent.id, events)
+    else await this.host.usage.seed(ticketId!, agent.id, events)
   }
   private bindSkills(binding: SessionBinding, version: PromptVersion): void {
     const { scope, skills: previous } = binding

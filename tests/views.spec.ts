@@ -351,3 +351,31 @@ it('reports each Ticket token totals, period and route breakdown and CNY cost fr
   expect(repriced.tokens.totalTokens).toBe(4_700_000)
   expect(repriced.currency).toBe('¥')
 })
+
+it('adds the main Session usage to Overview totals and shows it separately while Ticket totals stay Ticket-only', () => {
+  const host = views()
+  live('t1')
+  const flash = 'deepseek-official/deepseek-flash'
+  const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }
+  store.set(KV.usage.session('w1', 'worker-t1'), { version: 2, ticketId: 't1', lastSeq: 2,
+    routes: { [flash]: { off_peak: { ...zero, inputTokens: 1_000_000 }, peak: zero } } })
+  store.set(KV.usage.main('local', 'orchestrator-1'), { version: 2, lastSeq: 2,
+    routes: { [flash]: { off_peak: zero, peak: { ...zero, outputTokens: 500_000 } } } })
+  const result = overview(host, {}, 'v', { running: 1, queued: 0 })
+  expect(result.usage.tokens).toEqual({ inputTokens: 1_000_000, outputTokens: 500_000, cacheReadTokens: 0, cacheWriteTokens: 0,
+    totalTokens: 1_500_000 })
+  expect(result.usage.periods.off_peak.cost).toBeCloseTo(1)
+  expect(result.usage.periods.peak.cost).toBeCloseTo(4)
+  expect(result.usage.cost).toBeCloseTo(5)
+  expect(result.mainUsage.tokens.totalTokens).toBe(500_000)
+  expect(result.mainUsage.cost).toBeCloseTo(4)
+  expect(snapshot(host).mainUsage().tokens.totalTokens).toBe(500_000)
+  expect(ticketList(host, 'open', 0, 20).usage.tokens.totalTokens).toBe(1_000_000)
+  expect(ticketDetail(host, 't1')!.usage!.tokens.totalTokens).toBe(1_000_000)
+  store.set(KV.usage.main('local', 'orchestrator-2'), { version: 2, lastSeq: 1, routes: { 'provider-x/model-x': {
+    off_peak: { ...zero, inputTokens: 10, outputTokens: 5 }, peak: zero } } })
+  const mixed = overview(host, {}, 'v', { running: 1, queued: 0 })
+  expect(mixed.usage.cost).toBeUndefined()
+  expect(mixed.usage.unpriced).toEqual(['provider-x/model-x'])
+  expect(mixed.usage.tokens.totalTokens).toBe(1_500_015)
+})

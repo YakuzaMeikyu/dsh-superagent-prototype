@@ -180,6 +180,23 @@ it('shows the token total with unpriced model routes named instead of a cost', a
   expect(text()).toContain('尚未在设置›费用中配置这些模型的价格：provider-b/model-b')
 })
 
+it('names the Eval main Session share inside the Overview token total', async () => {
+  const empty = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0 }
+  const mainTokens = { inputTokens: 0, outputTokens: 500, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 500 }
+  const allTokens = { inputTokens: 0, outputTokens: 800, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 800 }
+  server.overviewUsage = { tokens: allTokens, cost: 0.008, currency: '¥', unpriced: [], periods: { peak: { tokens: allTokens,
+    cost: 0.008 }, off_peak: { tokens: empty, cost: 0 } }, routes: [] }
+  server.overviewMainUsage = { tokens: mainTokens, cost: 0.004, currency: '¥', unpriced: [], periods: { peak: { tokens: mainTokens,
+    cost: 0.004 }, off_peak: { tokens: empty, cost: 0 } }, routes: [] }
+  await mount()
+  expect(all('.dt-stat').map(stat => stat.textContent)).toEqual(expect.arrayContaining(['Token 合计800 tokens', '费用合计¥0.0080']))
+  expect(text()).toContain('其中评估（主 Session）：500 tokens · ¥0.0040')
+  server.overviewMainUsage = { tokens: empty, cost: 0, currency: '¥', unpriced: [], periods: { peak: { tokens: empty,
+    cost: 0 }, off_peak: { tokens: empty, cost: 0 } }, routes: [] }
+  await remount(en)
+  expect(text()).not.toContain('Includes Evals (main Session)')
+})
+
 it('says so when no Ticket has recorded token usage yet', async () => {
   const empty = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0 }
   server.overviewUsage = { tokens: empty, cost: 0, currency: '¥', unpriced: [],

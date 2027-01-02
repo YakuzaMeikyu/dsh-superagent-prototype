@@ -14,11 +14,9 @@ export interface UsageState {
   last?: { turn: number; step: number; route: string; period: PricePeriod; buckets: TokenBuckets }
   routes: Record<string, PeriodBuckets>
 }
-export interface SessionUsageRecord extends UsageState {
-  version: 2
-  ticketId: string
-  lastSeq: number
-}
+interface UsageRecordBase extends UsageState { version: 2; lastSeq: number }
+export interface SessionUsageRecord extends UsageRecordBase { ticketId: string }
+export interface MainUsageRecord extends UsageRecordBase {}
 interface LegacyUsageRecord { version?: undefined; ticketId: string; lastSeq?: number; routes: Record<string, TokenBuckets> }
 export interface UsagePeriodView { tokens: TokenBuckets & { totalTokens: number }; cost?: number }
 export interface TicketUsageView {
@@ -159,17 +157,28 @@ export function pricedUsage(routes: Record<string, PeriodBuckets>, pricing: Pric
       off_peak: { tokens: withTotal(totalPeriods.off_peak), ...priced ? { cost: totalTokens > 0 ? offPeakCost : 0 } : {} },
     }, routes: entries }
 }
+const accumulateRoutes = (routes: Record<string, PeriodBuckets>, usage: { routes: Record<string, unknown> }): void => {
+  for (const [route, value] of Object.entries(usage.routes)) routes[route] = addPeriods(routes[route] ?? zeroPeriods(), periodsOf(value))
+}
 export function ticketUsage(store: Pick<Store, 'keys' | 'get'>, pricing: PricingConfig): Map<string, TicketUsageView> {
   const byTicket = new Map<string, Record<string, PeriodBuckets>>()
   for (const name of store.keys(KV.usage.session.prefix)) {
     const usage = store.get(name as ReturnType<typeof KV.usage.session>) as SessionUsageRecord | LegacyUsageRecord | undefined
     if (!usage) continue
     const routes = byTicket.get(usage.ticketId) ?? {}
-    for (const [route, value] of Object.entries(usage.routes)) routes[route] = addPeriods(routes[route] ?? zeroPeriods(), periodsOf(value))
+    accumulateRoutes(routes, usage)
     byTicket.set(usage.ticketId, routes)
   }
   return new Map([...byTicket].map(([ticketId, routes]) => [ticketId, pricedUsage(routes, pricing)] as const)
     .filter(([, view]) => view.tokens.totalTokens > 0))
+}
+export function mainUsage(store: Pick<Store, 'keys' | 'get'>, pricing: PricingConfig): TicketUsageView {
+  const routes: Record<string, PeriodBuckets> = {}
+  for (const name of store.keys(KV.usage.main.prefix)) {
+    const usage = store.get(name as ReturnType<typeof KV.usage.main>) as MainUsageRecord | undefined
+    if (usage) accumulateRoutes(routes, usage)
+  }
+  return pricedUsage(routes, pricing)
 }
 export function sumUsage(views: Iterable<TicketUsageView>, pricing: PricingConfig): TicketUsageView {
   const routes: Record<string, PeriodBuckets> = {}
@@ -183,30 +192,42 @@ export interface UsageTrackerHost {
   readonly store: Pick<Store, 'get' | 'set' | 'tickets'>
   readonly context?: Pick<Context, 'sessionQuery'>
   readonly workerId: string
+  readonly masterId?: string
   report?(error: unknown): void
 }
-interface TrackedSession extends UsageState { ticketId: string; lastSeq: number }
+type UsageOwner = { ticketId: string } | { main: true }
+interface TrackedSession extends UsageState { owner: UsageOwner; lastSeq: number }
+export interface UsageBackfill { tickets?: boolean; main?: boolean }
 export class UsageTracker {
   private readonly states = new Map<string, TrackedSession>()
   private readonly scope: string
   constructor(private readonly host: UsageTrackerHost) { this.scope = host.workerId || 'local' }
-  private key(sessionId: string) { return KV.usage.session(this.scope, sessionId) }
   private persist(sessionId: string, state: TrackedSession): void {
-    this.host.store.set(this.key(sessionId), { version: 2, ticketId: state.ticketId, lastSeq: state.lastSeq, routes: state.routes,
-      ...state.route ? { route: state.route } : {}, ...state.last ? { last: state.last } : {} })
+    const base = { version: 2 as const, lastSeq: state.lastSeq, routes: state.routes,
+      ...state.route ? { route: state.route } : {}, ...state.last ? { last: state.last } : {} }
+    if ('ticketId' in state.owner) this.host.store.set(KV.usage.session(this.scope, sessionId), { ...base, ticketId: state.owner.ticketId })
+    else this.host.store.set(KV.usage.main(this.scope, sessionId), base)
   }
   async seed(ticketId: string, sessionId: string, events: readonly UsageEvent[], lastSeq?: number): Promise<void> {
+    await this.seedOwner({ ticketId }, sessionId, events, lastSeq)
+  }
+  async seedMain(sessionId: string, events: readonly UsageEvent[], lastSeq?: number): Promise<void> {
+    await this.seedOwner({ main: true }, sessionId, events, lastSeq)
+  }
+  private async seedOwner(owner: UsageOwner, sessionId: string, events: readonly UsageEvent[], lastSeq?: number): Promise<void> {
     const state = stateFromEvents(events)
     const end = lastSeq ?? events.reduce((max, event) => typeof event.seq === 'number' ? Math.max(max, event.seq) : max, -1)
-    const tracked: TrackedSession = { ...state, ticketId, lastSeq: end }
+    const tracked: TrackedSession = { ...state, owner, lastSeq: end }
     this.states.set(sessionId, tracked)
     this.persist(sessionId, tracked)
   }
-  observe(ticketId: string, sessionId: string, event: UsageEvent): void {
+  observe(ticketId: string, sessionId: string, event: UsageEvent): void { this.observeOwner({ ticketId }, sessionId, event) }
+  observeMain(sessionId: string, event: UsageEvent): void { this.observeOwner({ main: true }, sessionId, event) }
+  private observeOwner(owner: UsageOwner, sessionId: string, event: UsageEvent): void {
     try {
       let state = this.states.get(sessionId)
       if (!state) {
-        state = { ticketId, lastSeq: -1, routes: {} }
+        state = { owner, lastSeq: -1, routes: {} }
         this.states.set(sessionId, state)
       }
       if (typeof event.seq === 'number') {
@@ -217,9 +238,10 @@ export class UsageTracker {
       if (changed || typeof event.seq === 'number') this.persist(sessionId, state)
     } catch (error) { this.host.report?.(error) }
   }
-  async backfill(): Promise<void> {
+  async backfill(options: UsageBackfill = {}): Promise<void> {
     const query = this.host.context?.sessionQuery
     if (!query || typeof query.listSessions !== 'function') return
+    const tickets = options.tickets ?? true, main = options.main ?? false, masterId = this.host.masterId
     try {
       const sessions = await query.listSessions()
       const parents = new Map(sessions.map(session => [String(session.header.id), session.header.parentSession === undefined
@@ -240,6 +262,18 @@ export class UsageTracker {
       }
       for (const session of sessions) {
         const sessionId = String(session.header.id)
+        if (main && masterId !== undefined && sessionId === masterId) {
+          if (this.states.has(sessionId)) continue
+          const existing = this.host.store.get(KV.usage.main(this.scope, sessionId))
+          if (existing?.version === 2) continue
+          try {
+            const snapshot = await query.readSession(sessionId as SessionId)
+            if (this.states.has(sessionId)) continue
+            await this.seedMain(sessionId, snapshot.events as readonly UsageEvent[])
+          } catch (error) { this.host.report?.(error) }
+          continue
+        }
+        if (!tickets) continue
         const ticketId = ticketOf(sessionId)
         if (!ticketId) continue
         try {

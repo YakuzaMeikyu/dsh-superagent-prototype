@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { Store } from '../src/app/store.ts'
-import { UsageTracker, bucketsOf, costOf, foldUsageEvent, pricedUsage, sumUsage, ticketUsage, usagePeriodOf,
+import { UsageTracker, bucketsOf, costOf, foldUsageEvent, mainUsage, pricedUsage, sumUsage, ticketUsage, usagePeriodOf,
   type UsageEvent, type UsageState } from '../src/app/usage.ts'
 import { KV } from '../src/kv.ts'
 import { PricingConfigSchema } from '../src/policy.ts'
@@ -285,4 +285,61 @@ it('leaves Sessions already tracked by the live worker to live events when backf
   expect(read).not.toHaveBeenCalled()
   expect(store.get(KV.usage.session('w1', 'worker-t1'))?.routes[FLASH]?.peak).toEqual({ inputTokens: 9, outputTokens: 1,
     cacheReadTokens: 0, cacheWriteTokens: 0 })
+})
+
+it('tracks the main Session separately from Tickets, prices its peak and off-peak usage, and ignores replayed events', async () => {
+  const pricing = PricingConfigSchema.parse({})
+  const tracker = new UsageTracker({ store, workerId: '', masterId: 'orchestrator-1' })
+  const events: UsageEvent[] = [header(1, 'deepseek-official', 'deepseek-flash'),
+    message(OFF, 2, 1, 1, { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 })]
+  await tracker.seedMain('orchestrator-1', events)
+  const key = KV.usage.main('local', 'orchestrator-1')
+  expect(store.get(key)).toMatchObject({ version: 2, lastSeq: 2, route: FLASH })
+  expect(store.get(key)).not.toHaveProperty('ticketId')
+  tracker.observeMain('orchestrator-1', message(OFF, 2, 1, 1, { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0,
+    cacheWriteTokens: 0 }))
+  tracker.observeMain('orchestrator-1', message(PEAK, 3, 1, 2, { inputTokens: 0, outputTokens: 1_000_000 }))
+  expect(store.get(key)?.lastSeq).toBe(3)
+  expect(ticketUsage(store, pricing).size).toBe(0)
+  const main = mainUsage(store, pricing)
+  expect(main.tokens).toEqual({ inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0,
+    totalTokens: 2_000_000 })
+  expect(main.periods.off_peak.tokens.totalTokens).toBe(1_000_000)
+  expect(main.periods.off_peak.cost).toBeCloseTo(1)
+  expect(main.periods.peak.tokens.totalTokens).toBe(1_000_000)
+  expect(main.periods.peak.cost).toBeCloseTo(8)
+  expect(main.cost).toBeCloseTo(9)
+  expect(main.currency).toBe('¥')
+  expect(main.routes.map(route => route.route)).toEqual([FLASH])
+  expect(mainUsage(store, PricingConfigSchema.parse({ currency: '¥', rates: {} })).cost).toBeUndefined()
+})
+
+it('backfills only the requested Session kinds, seeds the main Session from local history, and skips tracked or current records', async () => {
+  store.tickets.save(ticket('t1'))
+  const read = vi.fn(async (id: string) => ({ events: id === 'orchestrator-1'
+    ? [header(1, 'deepseek-official', 'deepseek-flash'), message(OFF, 2, 1, 1, { inputTokens: 40, outputTokens: 5 })]
+    : [header(1, 'deepseek-official', 'deepseek-flash'), message(PEAK, 2, 1, 1, { inputTokens: 7, outputTokens: 3 })] }))
+  const list = vi.fn(async () => [{ header: { id: 'orchestrator-1' } }, { header: { id: 'worker-t1' } }])
+  const context = { sessionQuery: { listSessions: list, readSession: read } } as never
+  const tracker = new UsageTracker({ store, workerId: '', masterId: 'orchestrator-1', context })
+  await tracker.backfill()
+  expect(read.mock.calls.map(([id]) => id)).toEqual(['worker-t1'])
+  expect(store.get(KV.usage.main('local', 'orchestrator-1'))).toBeUndefined()
+  expect(store.get(KV.usage.session('local', 'worker-t1'))?.routes[FLASH]).toEqual({ off_peak: zero, peak: {
+    inputTokens: 7, outputTokens: 3, cacheReadTokens: 0, cacheWriteTokens: 0 } })
+  read.mockClear()
+  await tracker.backfill({ tickets: false, main: true })
+  expect(read.mock.calls.map(([id]) => id)).toEqual(['orchestrator-1'])
+  expect(store.get(KV.usage.main('local', 'orchestrator-1'))?.routes[FLASH]).toEqual({ off_peak: {
+    inputTokens: 40, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0 }, peak: zero })
+  expect(store.get(KV.usage.main('local', 'orchestrator-1'))?.routes).toEqual({ [FLASH]: { off_peak: {
+    inputTokens: 40, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0 }, peak: zero } })
+  read.mockClear()
+  await tracker.backfill({ tickets: false, main: true })
+  expect(read).not.toHaveBeenCalled()
+  const live = new UsageTracker({ store, workerId: '', masterId: 'orchestrator-1', context })
+  live.observeMain('orchestrator-1', header(1, 'deepseek-official', 'deepseek-flash'))
+  await live.backfill({ tickets: false, main: true })
+  expect(read).not.toHaveBeenCalled()
+  expect(store.get(KV.usage.session('local', 'orchestrator-1'))).toBeUndefined()
 })
