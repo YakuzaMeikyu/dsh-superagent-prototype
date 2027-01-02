@@ -1,0 +1,517 @@
+schema_version: 1
+acceptance:
+  kind: feature
+  id: eval-usage-stats
+  title: 把评估（主 Session）Token 消耗纳入 SuperAgent 概览用量统计
+machines:
+  - id: session-usage-fold
+    title: Session 用量归属、seed 重算与 live 折叠
+    audience: 提交者 / 验收者
+    summary: UsageTracker 为主 Session 与 Ticket Session 分别持久化 v2 记录，从事件全量 seed、按 seq 去重并增量折叠 live 事件，异常只上报不中断。
+    direction: LR
+    initial: unbound
+    states:
+      - id: unbound
+        label: 未绑定用量
+        note: Agent 创建或恢复后、seed 完成前，或 UsageTracker 尚未见过该 Session
+        tone: neutral
+      - id: main-seed
+        label: 主 Session seed
+        note: readEvents 后调用 seedMain
+        tone: info
+      - id: ticket-seed
+        label: Ticket seed
+        note: readEvents 后调用 seed(ticketId)
+        tone: info
+      - id: main-record
+        label: usage-main v2
+        note: usage-main:<scope>:<session>，无 ticketId
+        tone: success
+      - id: ticket-record
+        label: usage-session v2
+        note: usage-session:<scope>:<session>，含 ticketId
+        tone: success
+      - id: live
+        label: live 事件
+        note: observeMain 或 observe 处理 session/event
+        tone: info
+      - id: routed
+        label: 路由已更新
+        note: request/header 设置 route 为 provider/model
+        tone: info
+      - id: bucketed
+        label: 用量桶已折叠
+        note: routes[route][peak 或 off_peak] 累加
+        tone: info
+      - id: replaced
+        label: 同 step 桶替换
+        note: 先减去 last 旧桶，再加新桶
+        tone: info
+      - id: dedup
+        label: 重放或无变化
+        note: seq 不大于 lastSeq 或 fold 返回 false
+        tone: warning
+      - id: retry
+        label: 重试后累加
+        note: llm/retry-started 删除 last，失败尝试保留
+        tone: warning
+      - id: fold-error
+        label: 异常已上报
+        note: host.report(error)，不向调用方抛出
+        tone: danger
+    transitions:
+      - from: unbound
+        to: main-seed
+        event: "Agent 创建/恢复为主 Session"
+        guard: "agent.id 等于 masterId"
+        action: "读取 Session 事件并 seedMain"
+      - from: unbound
+        to: ticket-seed
+        event: "Agent 创建/恢复为 worker 或子 Session"
+        guard: "worker-<ticketId> 的 Ticket 存在，或父链命中 Ticket"
+        action: "读取 Session 事件并 seed(ticketId)"
+      - from: main-seed
+        to: main-record
+        event: "seedMain 写入完成"
+        action: "覆盖写 usage-main:<scope>:<session>，version 2、lastSeq、routes，无 ticketId"
+      - from: ticket-seed
+        to: ticket-record
+        event: "seed 写入完成"
+        action: "覆盖写 usage-session:<scope>:<session>，version 2、ticketId"
+      - from: unbound
+        to: live
+        event: "session/event 先于 seed 到达"
+        guard: "states 中尚无该 Session"
+        action: "observeOwner 以 lastSeq=-1 建状态并按 binding owner 折叠"
+      - from: main-record
+        to: live
+        event: "主 Session session/event"
+        guard: "binding.main"
+        action: "observeMain(agent.id, event)"
+      - from: ticket-record
+        to: live
+        event: "Ticket 或子 Session session/event"
+        guard: "binding.ticketId"
+        action: "observe(ticketId, agent.id, event)"
+      - from: live
+        to: routed
+        event: "request/header"
+        guard: "provider/model 非空且与当前 route 不同"
+        action: "route = provider/model"
+      - from: live
+        to: bucketed
+        event: "assistant/message 或 assistant/attempt"
+        guard: "usage 或 stream chunk 含合法 inputTokens/outputTokens"
+        action: "按事件时间取 peak/off_peak，routes[route][period] 累加"
+      - from: live
+        to: replaced
+        event: "同 turn/step 的新用量桶"
+        guard: "与 last 的桶、route 或时段不同"
+        action: "先从旧 route/时段减去 last 桶，再加新桶"
+      - from: live
+        to: retry
+        event: "llm/retry-started"
+        guard: "turn/step 与 last 相同"
+        action: "删除 last，后续 attempt 改为累加，此前失败尝试保留"
+      - from: live
+        to: dedup
+        event: "重放或无效事件"
+        guard: "seq 不大于 lastSeq，或事件不参与折叠"
+        action: "不折叠；seq 重放直接返回"
+      - from: live
+        to: fold-error
+        event: "折叠或持久化抛错"
+        action: "host.report(error)，不向调用方抛出"
+      - from: bucketed
+        to: main-record
+        event: "持久化折叠结果"
+        guard: "主 Session owner"
+        action: "changed 或带 seq 时覆盖写 usage-main"
+      - from: bucketed
+        to: ticket-record
+        event: "持久化折叠结果"
+        guard: "Ticket owner"
+        action: "changed 或带 seq 时覆盖写 usage-session"
+      - from: routed
+        to: main-record
+        event: "持久化 route"
+        guard: "主 Session owner"
+        action: "changed 或带 seq 时覆盖写 usage-main"
+      - from: routed
+        to: ticket-record
+        event: "持久化 route"
+        guard: "Ticket owner"
+        action: "changed 或带 seq 时覆盖写 usage-session"
+      - from: replaced
+        to: main-record
+        event: "持久化替换结果"
+        guard: "主 Session owner"
+        action: "写入新桶与 last"
+      - from: replaced
+        to: ticket-record
+        event: "持久化替换结果"
+        guard: "Ticket owner"
+        action: "写入新桶与 last"
+      - from: retry
+        to: main-record
+        event: "持久化重试状态"
+        guard: "主 Session owner"
+        action: "写入不含 last 的状态"
+      - from: retry
+        to: ticket-record
+        event: "持久化重试状态"
+        guard: "Ticket owner"
+        action: "写入不含 last 的状态"
+      - from: dedup
+        to: live
+        event: "seq 不大于 lastSeq，或无 seq 且无变化"
+        action: "直接返回，不写入"
+      - from: dedup
+        to: main-record
+        event: "带 seq 但 fold 无变化"
+        guard: "主 Session owner"
+        action: "仍持久化 lastSeq"
+      - from: dedup
+        to: ticket-record
+        event: "带 seq 但 fold 无变化"
+        guard: "Ticket owner"
+        action: "仍持久化 lastSeq"
+      - from: fold-error
+        to: live
+        event: "上报后继续接收事件"
+        action: "保留上次成功状态"
+      - from: main-record
+        to: main-seed
+        event: "Session 恢复并重新绑定"
+        guard: "新 Sessions 实例的 decorate 再次调用 seedUsage"
+        action: "重新读取事件并覆盖 seedMain"
+      - from: ticket-record
+        to: ticket-seed
+        event: "Session 恢复并重新绑定"
+        guard: "decorate 再次调用 seedUsage"
+        action: "重新读取事件并覆盖 seed"
+    notes:
+      - "主 Session 由 control/all 进程的 UsageTracker 采集，seedMain/observeMain 写入 usage-main:<scope>:<session>，记录不带 ticketId，不进入任何 Ticket 合计。"
+      - "worker Session 与子 Session 使用 seed/observe 写入 usage-session:<scope>:<session> 并带 ticketId。"
+      - "seedOwner 从 Session 事件全量重算并覆盖记录，恢复或重新绑定不会与旧记录相加；lastSeq 取事件最大 seq。"
+      - "子 Session 绑定 subagent 与 ticketId，session/event 折叠用量后提前返回，不参与 retryHealth 与 throughput。"
+      - "事件时间缺失或非数归 off_peak；usage 可来自 data.usage，或 assistant 事件 stream 中最后一个 usage chunk。"
+      - "observeOwner 以 seq 去重：seq 不大于 lastSeq 直接返回；带 seq 且 fold 无变化仍持久化 lastSeq；无 seq 且无变化不写。"
+  - id: usage-backfill
+    title: 后台回填的角色选择、跳过与错误分支
+    audience: 提交者 / 验收者
+    summary: runtime 就绪后按 role 选择回填范围，从 Session 事件为缺失记录或旧版平铺记录重建 v2；已跟踪或已是 v2 的 Session 跳过，错误只上报。
+    direction: LR
+    initial: ready
+    states:
+      - id: ready
+        label: 启动就绪
+        note: runtimeHealth 置为 ready 后调用 backfillUsage
+        tone: neutral
+      - id: worker
+        label: worker 回填
+        note: tickets=true，main=false
+        tone: info
+      - id: control
+        label: control 回填
+        note: tickets=false，main=true
+        tone: info
+      - id: all
+        label: all 回填
+        note: tickets=true，main=true
+        tone: info
+      - id: listing
+        label: 列出 Session
+        note: 检查 sessionQuery，调用 listSessions 并建立 parentSession 映射
+        tone: info
+      - id: no-query
+        label: 无 Session 查询
+        note: host.context 缺少 sessionQuery 或 listSessions
+        tone: neutral
+      - id: main-read
+        label: 读取主 Session
+        note: readSession(masterId)
+        tone: info
+      - id: main-skip
+        label: 主 Session 跳过
+        note: 已跟踪或 usage-main 已是 version 2
+        tone: warning
+      - id: ticket-walk
+        label: 查找 Ticket 归属
+        note: 沿 parentSession 最多回溯 8 层
+        tone: info
+      - id: ticket-read
+        label: 读取 Ticket Session
+        note: readSession(sessionId)
+        tone: info
+      - id: ticket-skip
+        label: Ticket Session 跳过
+        note: 已跟踪、已是 version 2 或无 Ticket 归属
+        tone: warning
+      - id: seed-v2
+        label: seed 为 v2
+        note: seedMain 或 seed 覆盖写入 v2 记录
+        tone: success
+      - id: backfill-error
+        label: 回填异常上报
+        note: readSession 或 seed 抛错，host.report 后继续
+        tone: danger
+      - id: list-error
+        label: 外层异常上报
+        note: listSessions 或循环外层处理抛错，host.report 后结束
+        tone: danger
+      - id: done
+        label: 回填完成
+        note: backfill resolve，不阻塞启动
+        tone: success
+    transitions:
+      - from: ready
+        to: worker
+        event: "role=worker"
+        action: "backfill({tickets: true, main: false})"
+      - from: ready
+        to: control
+        event: "role=control"
+        action: "backfill({tickets: false, main: true})"
+      - from: ready
+        to: all
+        event: "role=all"
+        action: "backfill({tickets: true, main: true})"
+      - from: worker
+        to: listing
+        event: "开始遍历"
+        action: "逐项处理 listSessions 结果"
+      - from: control
+        to: listing
+        event: "开始遍历"
+        action: "逐项处理 listSessions 结果"
+      - from: all
+        to: listing
+        event: "开始遍历"
+        action: "逐项处理 listSessions 结果"
+      - from: listing
+        to: no-query
+        event: "sessionQuery 不可用"
+        guard: "host.context 为空或无 listSessions 函数"
+        action: "直接返回"
+      - from: listing
+        to: list-error
+        event: "listSessions 或外层处理抛错"
+        action: "host.report(error)，回填结束"
+      - from: listing
+        to: main-read
+        event: "主 Session 分支"
+        guard: "main=true、masterId 已配置且 id 等于 masterId、未被跟踪、无 v2 记录"
+        action: "readSession(sessionId)"
+      - from: listing
+        to: main-skip
+        event: "主 Session 已跟踪或已最新"
+        guard: "main=true 且 id 等于 masterId，且 states.has 或 usage-main version 2"
+        action: "continue"
+      - from: listing
+        to: ticket-walk
+        event: "Ticket 分支"
+        guard: "tickets=true 且不是主 Session 分支"
+        action: "ticketOf(sessionId)"
+      - from: listing
+        to: listing
+        event: "当前角色不处理该 Session"
+        guard: "tickets=false 且未进入主 Session 分支"
+        action: "continue 下一个 Session"
+      - from: listing
+        to: done
+        event: "遍历结束"
+        action: "回填 resolve"
+      - from: main-read
+        to: seed-v2
+        event: "主 Session 读取成功"
+        guard: "读取后 states 仍未跟踪该 Session"
+        action: "seedMain(sessionId, 事件)"
+      - from: main-read
+        to: main-skip
+        event: "读取期间已被 live 跟踪"
+        guard: "states.has(sessionId)"
+        action: "continue，不覆盖 live 状态"
+      - from: main-read
+        to: backfill-error
+        event: "readSession 抛错"
+        action: "report 后继续下一个 Session"
+      - from: main-skip
+        to: listing
+        event: "继续下一个"
+        action: "不读取 Session 事件"
+      - from: ticket-walk
+        to: ticket-read
+        event: "找到 Ticket"
+        guard: "父链最多 8 层到 worker-<ticketId> 且 Ticket 存在"
+        action: "readSession(sessionId)"
+      - from: ticket-walk
+        to: ticket-skip
+        event: "无 Ticket 归属"
+        guard: "states 已跟踪、version 2、或父链未命中"
+        action: "continue"
+      - from: ticket-read
+        to: seed-v2
+        event: "Ticket Session 读取成功"
+        guard: "读取后 states 仍未跟踪该 Session"
+        action: "seed(ticketId, sessionId, 事件)"
+      - from: ticket-read
+        to: ticket-skip
+        event: "读取期间已被 live 跟踪"
+        guard: "states.has(sessionId)"
+        action: "continue，不覆盖 live 状态"
+      - from: ticket-read
+        to: backfill-error
+        event: "readSession 抛错"
+        action: "report 后继续下一个 Session"
+      - from: ticket-skip
+        to: listing
+        event: "继续下一个"
+        action: "不读取 Session 事件"
+      - from: seed-v2
+        to: listing
+        event: "继续遍历"
+        action: "v2 记录写入完成"
+      - from: seed-v2
+        to: backfill-error
+        event: "seed 或持久化抛错"
+        action: "report 后继续下一个 Session"
+      - from: backfill-error
+        to: listing
+        event: "继续下一个"
+        action: "错误不中断回填"
+      - from: list-error
+        to: done
+        event: "回填结束"
+        action: "异常已 report"
+      - from: no-query
+        to: done
+        event: "无操作"
+        action: "静默返回"
+    notes:
+      - "runtime 在 runtimeHealth=ready 后调用 backfillUsage；usage.backfill 为后台任务，catch 只记录 warning，不阻塞启动。"
+      - "worker 只回填 Ticket Session；control 只回填主 Session；all 两者都回填。"
+      - "回填前检查 this.states 与持久记录 version 2，命中即跳过；旧版平铺记录没有 version，会重新读取事件并升级为 v2。"
+      - "主 Session 分支只在 masterId 已配置且 sessionId 等于 masterId 时生效；masterId 未配置时不执行主 Session 分支。"
+      - "Ticket 归属沿 parentSession 最多回溯 8 层到 worker-<ticketId>，且该 Ticket 必须存在于 store.tickets。"
+      - "readSession 或 seed 失败时 host.report(error) 并继续下一个 Session；listSessions 或循环外层失败也 report，回填以 resolve 结束。"
+  - id: usage-view-scope
+    title: 概览合计与 Ticket 用量口径
+    audience: 提交者 / 验收者
+    summary: Overview 将全部 Ticket 用量与主 Session 用量按 route 与峰谷合并后重新计价，并单独返回 mainUsage；Execution 的 Ticket 列表与详情仍只含 Ticket 用量。
+    direction: LR
+    initial: records
+    states:
+      - id: records
+        label: 持久用量记录
+        note: KV 中的 usage-session 与 usage-main 记录
+        tone: neutral
+      - id: ticket-total
+        label: Ticket 用量视图
+        note: ticketUsage 按 ticketId 聚合 usage-session
+        tone: info
+      - id: main-total
+        label: 主 Session 用量视图
+        note: mainUsage 聚合全部 usage-main
+        tone: info
+      - id: overview
+        label: 概览合计
+        note: sumUsage([全部 Ticket 用量, mainUsage])
+        tone: info
+      - id: main-show
+        label: 显示主 Session 拆分
+        note: UI 显示「其中评估（主 Session）」
+        tone: success
+      - id: main-hide
+        label: 隐藏主 Session 拆分
+        note: 主 Session 无 token 或不返回
+        tone: neutral
+      - id: ticket-list
+        label: Ticket 列表合计
+        note: Execution 当前筛选的全部 Ticket
+        tone: info
+      - id: ticket-detail
+        label: Ticket 详情
+        note: 只取该 Ticket 的 usage-session
+        tone: info
+      - id: unpriced
+        label: 未定价路由
+        note: cost 省略，unpriced 列出路由
+        tone: warning
+      - id: empty
+        label: 无用量空态
+        note: UI 显示还没有记录到任何 Token 消耗
+        tone: neutral
+    transitions:
+      - from: records
+        to: ticket-total
+        event: "ticketUsage(store, pricing)"
+        guard: "遍历 usage-session 前缀，按 ticketId 合并，只保留 totalTokens>0"
+        action: "按 route 与 peak/off_peak 生成视图"
+      - from: records
+        to: main-total
+        event: "mainUsage(store, pricing)"
+        guard: "遍历 usage-main 前缀，合并所有主 Session"
+        action: "按 route 与 peak/off_peak 生成视图"
+      - from: records
+        to: empty
+        event: "没有记录"
+        guard: "无 usage-session 且无 usage-main"
+        action: "usage.tokens.totalTokens 为 0"
+      - from: ticket-total
+        to: overview
+        event: "overview() 合并 Ticket 用量"
+        guard: "usage = sumUsage([view.usageTotal(), mainUsage])"
+        action: "按 route 与峰谷合并后再计价"
+      - from: main-total
+        to: overview
+        event: "overview() 合并主 Session 用量"
+        guard: "mainUsage 单独返回并参与合计"
+        action: "同一 route 与时段的桶相加后重新计价"
+      - from: overview
+        to: main-show
+        event: "主 Session 有 token"
+        guard: "mainUsage.tokens.totalTokens > 0"
+        action: "UI 显示「其中评估（主 Session）」"
+      - from: overview
+        to: main-hide
+        event: "主 Session 无 token"
+        guard: "mainUsage 为空或 totalTokens 为 0"
+        action: "不显示拆分提示"
+      - from: overview
+        to: empty
+        event: "合计无 token"
+        guard: "usage.tokens.totalTokens 为 0"
+        action: "UI 显示无用量"
+      - from: ticket-total
+        to: ticket-list
+        event: "ticketList(host, stage, offset, limit)"
+        guard: "usage = usageTotal(当前筛选的全部 Ticket id)"
+        action: "只合计 usage-session，不含主 Session"
+      - from: ticket-total
+        to: ticket-detail
+        event: "ticketDetail(host, id)"
+        guard: "usage = view.usage(ticketId)"
+        action: "只取该 Ticket 的 usage-session"
+      - from: ticket-total
+        to: unpriced
+        event: "存在未定价路由"
+        guard: "有量的 route 不在 pricing.rates"
+        action: "cost 省略，unpriced 列出路由"
+      - from: main-total
+        to: unpriced
+        event: "主 Session 存在未定价路由"
+        guard: "有量的 route 不在 pricing.rates"
+        action: "cost 省略，unpriced 列出路由"
+      - from: unpriced
+        to: overview
+        event: "概览合并仍含未定价路由"
+        guard: "任一参与合并的 route 无费率"
+        action: "cost 为 undefined，unpriced 保留，tokens 照常合计"
+    notes:
+      - "overview.usage = sumUsage([view.usageTotal(), mainUsage], settings.pricing)：按 route 与峰谷合并后重新计价，不是两个 cost 直接相加。"
+      - "mainUsage 从全部 usage-main 记录现算，作为 overview 的独立字段额外返回。"
+      - "Overview UI 在 usage.tokens.totalTokens>0 时显示合计；mainUsage.tokens.totalTokens>0 时另显示「其中评估（主 Session）：token 数与费用」。"
+      - "Execution 的 ticketList 合计覆盖当前 stage 筛选出的全部 Ticket，不限于当前页；ticketDetail 只含该 Ticket 的 usage-session。"
+      - "未定价路由使该视图 cost 省略并进入 unpriced；合并后若仍有未定价路由，概览 cost 也为 undefined。"
+      - "usage-session 记录按记录中的 ticketId 归集，子 Session 的用量记录同样进入所属 Ticket。"

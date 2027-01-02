@@ -1,0 +1,103 @@
+{
+  "schema_version": 1,
+  "generator": {
+    "name": "state-machine-evidence",
+    "version": "0.3.0",
+    "png_scale": 2
+  },
+  "acceptance": {
+    "kind": "feature",
+    "id": "eval-usage-stats",
+    "title": "把评估（主 Session）Token 消耗纳入 SuperAgent 概览用量统计"
+  },
+  "source": {
+    "file": "acceptance.yaml",
+    "bytes": 20535,
+    "sha256": "f33eae2c4484d7575430a439b6bcf4f16c6aa540bf3fd6cd363171a6fbb1a9a4"
+  },
+  "machines": [
+    {
+      "id": "session-usage-fold",
+      "title": "Session 用量归属、seed 重算与 live 折叠",
+      "initial": "unbound",
+      "direction": "LR",
+      "terminal_states": [],
+      "state_count": 12,
+      "transition_count": 27,
+      "svg": {
+        "file": "session-usage-fold.svg",
+        "bytes": 34862,
+        "sha256": "13e2ec4e3f7664161313aea73c85ad9dbaa683b552cf6df044c998578fe4fd23",
+        "width": 2118,
+        "height": 2364
+      },
+      "png": {
+        "file": "session-usage-fold.png",
+        "bytes": 1230280,
+        "sha256": "99e43ff46ad7450a9dea779b1d3b5261ed55d353713fec63824e5b4c3230fdf3",
+        "width": 4236,
+        "height": 4728
+      },
+      "audience": "提交者 / 验收者",
+      "summary": "UsageTracker 为主 Session 与 Ticket Session 分别持久化 v2 记录，从事件全量 seed、按 seq 去重并增量折叠 live 事件，异常只上报不中断。"
+    },
+    {
+      "id": "usage-backfill",
+      "title": "后台回填的角色选择、跳过与错误分支",
+      "initial": "ready",
+      "direction": "LR",
+      "terminal_states": [
+        "done"
+      ],
+      "state_count": 15,
+      "transition_count": 28,
+      "svg": {
+        "file": "usage-backfill.svg",
+        "bytes": 33473,
+        "sha256": "f2fa257022479d0012d4e2889b1d1a1ed031a458fd49a764da4ac1cf628d56ea",
+        "width": 3121,
+        "height": 1788
+      },
+      "png": {
+        "file": "usage-backfill.png",
+        "bytes": 1075549,
+        "sha256": "94b39b08cd092e8d51ff5651b870ae5f0aca63c8dbc0c0c7ca7fa5517b8316cd",
+        "width": 6242,
+        "height": 3576
+      },
+      "audience": "提交者 / 验收者",
+      "summary": "runtime 就绪后按 role 选择回填范围，从 Session 事件为缺失记录或旧版平铺记录重建 v2；已跟踪或已是 v2 的 Session 跳过，错误只上报。"
+    },
+    {
+      "id": "usage-view-scope",
+      "title": "概览合计与 Ticket 用量口径",
+      "initial": "records",
+      "direction": "LR",
+      "terminal_states": [
+        "main-show",
+        "main-hide",
+        "ticket-list",
+        "ticket-detail",
+        "empty"
+      ],
+      "state_count": 10,
+      "transition_count": 13,
+      "svg": {
+        "file": "usage-view-scope.svg",
+        "bytes": 24747,
+        "sha256": "c2e0e0eeca84a6f9e969268441d5c42b045df16e7586af42d2273e819775c428",
+        "width": 2624,
+        "height": 1388
+      },
+      "png": {
+        "file": "usage-view-scope.png",
+        "bytes": 750457,
+        "sha256": "ee97716b7cc38595b1232418e2a61abea60c9ca5bf49ed07ff1b9f4f4a9f6947",
+        "width": 5248,
+        "height": 2776
+      },
+      "audience": "提交者 / 验收者",
+      "summary": "Overview 将全部 Ticket 用量与主 Session 用量按 route 与峰谷合并后重新计价，并单独返回 mainUsage；Execution 的 Ticket 列表与详情仍只含 Ticket 用量。"
+    }
+  ]
+}
